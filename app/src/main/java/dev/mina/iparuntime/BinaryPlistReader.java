@@ -1,6 +1,7 @@
 package dev.mina.iparuntime;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -66,7 +67,7 @@ final class BinaryPlistReader {
             else throw new IllegalArgumentException("Unsupported simple plist value");
         } else if (type == 1) {
             int n = 1 << info; require(p, n);
-            value = signed(p, n); 
+            value = n <= 8 ? signed(p, n) : new BigInteger(Arrays.copyOfRange(b, p, p + n));
         } else if (type == 2) {
             int n = 1 << info; require(p, n);
             if (n == 4) value = Float.intBitsToFloat((int) unsigned(p, n));
@@ -76,10 +77,13 @@ final class BinaryPlistReader {
             if (info != 3) throw new IllegalArgumentException("Invalid plist date");
             require(p, 8);
             value = Double.longBitsToDouble(unsigned(p, 8)); // seconds since 2001-01-01 UTC
-        } else if (type == 4 || type == 5 || type == 6 || type == 8) {
+        } else if (type == 8) {
+            int n = info + 1;
+            require(p, n);
+            value = n <= 8 ? unsigned(p, n) : new BigInteger(1, Arrays.copyOfRange(b, p, p + n));
+        } else if (type == 4 || type == 5 || type == 6) {
             Length len = length(info, p); p = len.next;
-            if (type == 8) { require(p, len.count); value = unsigned(p, (int)len.count); }
-            else {
+            {
                 if (len.count > 16_000_000) throw new IllegalArgumentException("Plist value too large");
                 int bytes = type == 6 ? Math.multiplyExact((int)len.count, 2) : (int)len.count;
                 require(p, bytes);
