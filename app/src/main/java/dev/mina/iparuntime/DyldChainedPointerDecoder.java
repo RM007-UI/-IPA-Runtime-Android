@@ -55,6 +55,21 @@ final class DyldChainedPointerDecoder {
                 d.stride = (format == 7 || format == 10) ? 4 : 8;
                 break;
 
+            case 13: // DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE
+                d.authenticated = ((raw >>> 63) & 1) != 0;
+                d.bind = false;
+                d.next = (int)((raw >>> 52) & 0x7ff);
+                d.target = raw & 0x3ffffffffL;
+                if (d.authenticated) {
+                    d.diversity = (int)((raw >>> 34) & 0xffff);
+                    d.addressDiversity = ((raw >>> 50) & 1) != 0;
+                    d.key = (int)((raw >>> 51) & 1); // keyIsData
+                } else {
+                    d.high8 = (int)((raw >>> 34) & 0xff);
+                }
+                d.stride = 8;
+                break;
+
             default:
                 d.supported = false;
                 d.note = "pointer format is not implemented by this decoder";
