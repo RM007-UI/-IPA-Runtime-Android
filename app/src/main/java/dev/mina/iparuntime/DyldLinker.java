@@ -67,6 +67,10 @@ final class DyldLinker {
         return Collections.unmodifiableList(new ArrayList<>(loaded.keySet()));
     }
 
+    List<DyldRuntime.LoadedImage> loadedImages() {
+        return Collections.unmodifiableList(new ArrayList<>(loaded.values()));
+    }
+
     private DyldRuntime.LoadedImage loadImage(String installName, byte[] bytes) {
         DyldRuntime.LoadedImage existing = loaded.get(installName);
         if (existing != null) return existing;
