@@ -101,6 +101,16 @@ public class MachOInspectorTest {
         assertTrue(report, report.contains("Code signature command: present"));
     }
 
+    @Test public void detectsModernDyldFixupMetadata() {
+        ByteBuffer b = ByteBuffer.allocate(32 + 16).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2);
+        b.putInt(1).putInt(16).putInt(0).putInt(0);
+        b.putInt(0x80000034).putInt(16).putInt(0x5000).putInt(0x200);
+        String report = MachOInspector.describe(b.array());
+        assertTrue(report, report.contains("dyld chained fixups"));
+        assertTrue(report, report.contains("offset=0x5000"));
+    }
+
     @Test public void rejectsUnrecognizedMagic() {
         assertNull(MachOInspector.describe(new byte[] {1,2,3,4,5,6,7,8}));
     }
