@@ -10,7 +10,7 @@ public class AArch64CpuTest {
                 0xd2800140, // movz x0, #10
                 0xd2800281, // movz x1, #20
                 0x8b010002, // add x2, x0, x1
-                0xd2800403, // movz x3, #32
+                0xd2822003, // movz x3, #0x1100
                 0xf9000062, // str x2, [x3]
                 0xf9400064, // ldr x4, [x3]
                 0xd65f03c0  // ret x30 (top-level sentinel)
@@ -22,7 +22,7 @@ public class AArch64CpuTest {
         assertTrue(result.halted);
         assertEquals(30, cpu.register(2));
         assertEquals(30, cpu.register(4));
-        assertEquals(30, memory.read(0x1020, 8));
+        assertEquals(30, memory.read(0x1100, 8));
         assertEquals(7, result.instructions);
     }
 
@@ -41,15 +41,15 @@ public class AArch64CpuTest {
         assertEquals(0, cpu.register(0));
         assertEquals(42, cpu.register(1));
         assertTrue(cpu.zeroFlag());
-        assertEquals(8, cpu.instructionCount());
+        assertEquals(9, cpu.instructionCount());
     }
 
     @Test public void executesBlAndReturnsThroughX30() {
         byte[] code = words(
                 0x94000004, // bl 0x1010
-                0xd2800c60, // movz x0, #99
+                0xd28000e1, // movz x1, #7
+                0xd280001e, // movz x30, #0 (top-level return sentinel)
                 0xd65f03c0, // ret
-                0xd503201f, // nop
                 0xd2800540, // movz x0, #42
                 0xd65f03c0  // ret to caller
         );
@@ -58,7 +58,8 @@ public class AArch64CpuTest {
         AArch64Cpu cpu = new AArch64Cpu(memory, null);
         cpu.run(0x1000, 20);
         assertEquals(42, cpu.register(0));
-        assertEquals(0x1004, cpu.register(30));
+        assertEquals(7, cpu.register(1));
+        assertEquals(0, cpu.register(30));
     }
 
     @Test public void decodesMoveWideAnd32BitZeroExtension() {
