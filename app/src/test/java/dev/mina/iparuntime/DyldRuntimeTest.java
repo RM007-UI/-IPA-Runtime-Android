@@ -35,7 +35,6 @@ public class DyldRuntimeTest {
 
     @Test public void appliesSlideToMappedImageAndRebaseTarget() {
         DyldRuntime.LoadedImage image = DyldRuntime.load(fixture(0x20L), 0x4000L, null);
-        assertEquals(0x100005000L, image.readPointer(0x100005000L));
         assertEquals(0x100004020L, image.readPointer(0x100005000L));
     }
 
