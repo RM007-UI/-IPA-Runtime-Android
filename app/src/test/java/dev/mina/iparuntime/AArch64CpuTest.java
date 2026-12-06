@@ -267,6 +267,84 @@ public class AArch64CpuTest {
         assertEquals(bits, memory.read(0x1108, 8));
     }
 
+    @Test public void darwinWriteSendsOnlyToCapturedOutputSink() {
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> {
+            assertEquals(1, fd);
+            captured.write(bytes);
+            return bytes.length;
+        }, 321);
+
+        byte[] code = words(
+                0xd2800020, // movz x0, #1 (stdout)
+                0xd2822001, // movz x1, #0x1100
+                0xd28000a2, // movz x2, #5
+                0xd2800090, // movz x16, #4 (write)
+                0xd4001001, // svc #0x80
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        memory.put(0x1100, "hello".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        AArch64Cpu cpu = new AArch64Cpu(memory, bridge);
+        cpu.run(0x1000, 20);
+
+        assertEquals(5, cpu.register(0));
+        assertEquals("hello", new String(captured.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+        assertFalse(cpu.carryFlag());
+    }
+
+    @Test public void darwinGetPidReturnsConfiguredProcessId() {
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 4321);
+        byte[] code = words(
+                0xd2800290, // movz x16, #20 (getpid)
+                0xd4001001, // svc #0x80
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, bridge);
+        cpu.run(0x1000, 10);
+        assertEquals(4321, cpu.register(0));
+        assertFalse(cpu.carryFlag());
+    }
+
+    @Test public void darwinExitHaltsInterpreter() {
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
+        byte[] code = words(
+                0xd28000e0, // movz x0, #7 (exit status)
+                0xd2800030, // movz x16, #1 (exit)
+                0xd4001001, // svc #0x80
+                0xd2800c60, // movz x0, #99 (must not run)
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, bridge);
+        AArch64Cpu.RunResult result = cpu.run(0x1000, 10);
+        assertTrue(result.halted);
+        assertEquals(7, result.x0);
+        assertTrue(bridge.hasExited());
+        assertEquals(7, bridge.exitStatus());
+        assertEquals(3, result.instructions);
+    }
+
+    @Test public void darwinWriteRejectsInvalidFileDescriptorAndSetsCarry() {
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
+        byte[] code = words(
+                0xd2800040, // movz x0, #2
+                0xd2800090, // movz x16, #4
+                0xd4001001, // svc #0x80
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, bridge);
+        cpu.run(0x1000, 10);
+        assertEquals(DarwinSyscallBridge.EBADF, cpu.register(0));
+        assertTrue(cpu.carryFlag());
+    }
+
     @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
         TestMemory memory = new TestMemory(0x4000, 0x1000);
         memory.put(0x4000, words(0xffffffff));

@@ -125,6 +125,8 @@ final class AArch64Cpu {
     }
     long instructionCount() { return instructions; }
     boolean isHalted() { return halted; }
+    void haltFromHostCall() { halted = true; }
+    void setCarryFlag(boolean value) { c = value; }
     boolean negativeFlag() { return n; }
     boolean zeroFlag() { return z; }
     boolean carryFlag() { return c; }

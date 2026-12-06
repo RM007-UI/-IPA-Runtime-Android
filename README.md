@@ -2,7 +2,7 @@
 
 Android research project building a constrained iOS binary-compatibility runtime. The current build is an early prototype, not a general IPA emulator.
 
-## Current status — alpha 0.13 (multi-image dyld + AArch64 runtime session)
+## Current status — alpha 0.14 (limited Darwin SVC bridge)
 
 **Instagram and Telegram iOS IPAs do not run yet.** The project now links a limited graph of Mach-O images, maps them into one AArch64 address space and can invoke a small tested subset of exported native code.
 
@@ -30,7 +30,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 - Conditional select, multiply-add and integer division.
 - B/BL, B.cond, CBZ/CBNZ, TBZ/TBNZ, BR/BLR/RET.
 - Unsigned-offset, unscaled, register-offset and pair load/store paths.
-- SVC host-call hook, NZCV MRS/MSR, selected barrier/BTI hints.
+- SVC host-call hook and a limited Darwin arm64 syscall bridge for `write(1/2)`, `getpid` and `exit`; NZCV MRS/MSR and selected barrier/BTI hints.
 - Scalar FP FMOV, FADD, FSUB, FMUL, FDIV and S/D memory transfers.
 - V0–V31 128-bit register storage, Q load/store and selected NEON integer add/AND/ORR/EOR operations.
 - Multi-image address-space fetch/read/write, stack memory, instruction budget and segment permission checks.
@@ -47,7 +47,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 ### Major gaps
 
 - No complete AArch64 ISA, NEON, crypto/SHA/AES, FP edge cases, SVE or JIT.
-- No Darwin/libSystem syscall implementation, thread scheduler, TLS, signals or process model.
+- Only a few Darwin syscalls are implemented (`write`, `getpid`, `exit`); no general libSystem, file I/O, sockets, thread scheduler, TLS, signals or process model.
 - No complete dyld shared cache, pointer authentication, legacy rebase/bind opcode streams or two-phase cyclic dependency linking.
 - No complete Objective-C semantics: ARC edge cases, blocks, categories/protocol semantics and full runtime APIs remain incomplete.
 - No Foundation/CoreFoundation, CoreGraphics, UIKit view controllers, Auto Layout, event loop or broad UIKit coverage.
@@ -71,6 +71,6 @@ Unit tests include synthetic Mach-O, dyld dependency/bind, Objective-C method-li
 
 1. Broader NEON/SIMD and FP ISA coverage, vector memory addressing and conditional operations.
 2. Darwin/libSystem host-call layer, thread/TLS and two-phase dependency graph mapping.
-3. Full Objective-C runtime semantics, including object/ivar/ARC/block support.
+3. Expand Darwin/libSystem syscalls with a sandboxed VFS, thread/TLS and process lifecycle.\n4. Full Objective-C runtime semantics, including object/ivar/ARC/block support.
 4. Foundation/CoreFoundation surface and UIKit lifecycle/event-loop/graphics adapters.
 5. Purpose-built end-to-end iOS sample app launch tests before attempting third-party apps.
