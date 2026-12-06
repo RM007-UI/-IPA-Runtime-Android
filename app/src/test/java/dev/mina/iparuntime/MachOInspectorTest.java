@@ -76,6 +76,29 @@ public class MachOInspectorTest {
         assertTrue(report, report.contains("Platform: iOS"));
     }
 
+    @Test public void extractsSegmentsEntryPointAndSignature() {
+        int commandBytes = 72 + 24 + 16;
+        ByteBuffer b = ByteBuffer.allocate(32 + commandBytes).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2);
+        b.putInt(3).putInt(commandBytes).putInt(0).putInt(0);
+
+        b.putInt(0x19).putInt(72); // LC_SEGMENT_64
+        byte[] segmentName = new byte[16];
+        byte[] text = "__TEXT".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(text, 0, segmentName, 0, text.length);
+        b.put(segmentName);
+        b.putLong(0x100000000L).putLong(0x4000L).putLong(0).putLong(0x4000L);
+        b.putInt(7).putInt(5).putInt(0).putInt(0);
+
+        b.putInt(0x80000028).putInt(24).putLong(0x1200L).putLong(0x2000L); // LC_MAIN
+        b.putInt(0x1d).putInt(16).putInt(0x3000).putInt(0x100); // LC_CODE_SIGNATURE
+
+        String report = MachOInspector.describe(b.array());
+        assertTrue(report, report.contains("__TEXT"));
+        assertTrue(report, report.contains("Entry point: file offset 0x1200"));
+        assertTrue(report, report.contains("Code signature command: present"));
+    }
+
     @Test public void rejectsUnrecognizedMagic() {
         assertNull(MachOInspector.describe(new byte[] {1,2,3,4,5,6,7,8}));
     }
