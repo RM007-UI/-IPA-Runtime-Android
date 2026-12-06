@@ -61,6 +61,21 @@ public class MachOInspectorTest {
         assertTrue(report, report.contains("Platform: iOS"));
     }
 
+    @Test public void parsesLittleEndianFatContainer() {
+        byte[] slice = thinArm64WithBuildVersion();
+        ByteBuffer b = ByteBuffer.allocate(32 + slice.length).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0xcafebabe).putInt(1); // FAT_CIGAM byte layout
+        b.putInt(0x0100000c).putInt(0);
+        b.putInt(32).putInt(slice.length).putInt(0);
+        b.position(32);
+        b.put(slice);
+        String report = MachOInspector.describe(b.array());
+        assertNotNull(report);
+        assertTrue(report, report.contains("Universal/FAT Mach-O"));
+        assertTrue(report, report.contains("ARM64"));
+        assertTrue(report, report.contains("Platform: iOS"));
+    }
+
     @Test public void rejectsUnrecognizedMagic() {
         assertNull(MachOInspector.describe(new byte[] {1,2,3,4,5,6,7,8}));
     }
