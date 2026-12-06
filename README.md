@@ -1,46 +1,67 @@
 # IPA Runtime Android
 
-Independent Android research project for inspecting iOS IPA bundles and developing the foundations of an Android-side compatibility runtime.
+Independent Android research project for building a constrained iOS binary-compatibility runtime.
 
-## Current status — alpha 0.10 (read-only chained-pointer and import-symbol analysis)
+## Current status — alpha 0.11 (ARM64 loader prototype + Objective-C metadata + UIKit subset)
 
-**This is not yet an iOS emulator and does not execute IPA applications.** The APK inspects app bundles, validates selected ARM64 Mach-O metadata, and performs a bounded, read-only walk of supported chained-pointer pages. It does not map executable memory or apply relocations.
+**This is not yet an iOS emulator and does not run Instagram, Telegram, or arbitrary IPA apps.** The project now contains real runtime building blocks, but the native instruction backend and most Apple frameworks are still missing.
 
-### Implemented
+## Implemented
+
+### IPA and Mach-O foundation
 - Android file picker for IPA archives.
 - ZIP bundle scan and primary `Payload/*.app` discovery.
-- XML and binary `Info.plist` parsing for common app metadata.
-- Mach-O thin 32/64-bit and FAT/Universal architecture recognition.
-- Load-command parsing for dylibs, RPATHs, segments, entry points, symbols, code-signature and encryption metadata.
-- Platform, minimum iOS version, SDK version, UUID and dyld metadata.
-- Chained-fixups data-range discovery in thin and FAT ARM64 Mach-O files.
-- Chained-fixups header, starts-in-image, starts-in-segment, page-start and import-table validation.\n- Maps bind ordinals to imported symbol names, library ordinals, weak/strong flags and addends for supported import-table formats.
-- Bitfield decoding for common chained pointer formats, including ARM64E/userland/shared-cache, PTR_64, PTR_64_OFFSET, PTR_32, PTR_32_CACHE and PTR_32_FIRMWARE.
-- Bounded read-only chain walking for the first embedded ARM64 Mach-O executable up to 64 MiB:
-  - scans page starts and multi-start chain entries
-  - validates pointer-word, page and file bounds
-  - classifies rebase/bind/non-pointer entries
-  - reports a small sample of decoded pointer words
-  - does not alter the binary or apply fixups
-- ARM64 Mach-O load-map preflight:
-  - validate load-command bounds and ARM64 image headers
-  - validate segment file/virtual ranges and page offsets
-  - detect overlapping virtual segments and invalid entry-point placement
-  - report segment read/write/execute permissions
-- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks, pointer formats (including 32-bit cache/firmware), page-chain walking and bind-to-symbol mapping.
-- GitHub Actions builds and uploads a debug APK.
+- XML and binary `Info.plist` parsing.
+- Mach-O thin and FAT architecture/header inspection.
+- Load-command parsing for dependencies, RPATHs, segments, sections, entry point and linkedit metadata.
+- Chained-fixup headers, import tables, symbol strings and pointer-chain inspection.
 
-### Not implemented yet
-- Chained pointer words are decoded and walked read-only; **rebases and binds are not applied**.
-- No segment memory mapper, relocation engine or executable-code runtime.
-- No dyld-compatible dynamic linker or complete dependency resolver.
-- No Objective-C runtime, Foundation, UIKit, CoreGraphics or iOS kernel/service compatibility.
-- No app sandbox, keychain, signing, notifications, media or lifecycle emulation.
-- Modern iOS Instagram and Telegram cannot run in this version.
+### dyld / ARM64 loader prototype
+- Selects an ARM64 slice and validates load commands and segment file/VM ranges.
+- Creates bounded, zero-filled in-memory segment images with a 512 MiB total mapping cap and 256 MiB per-segment cap.
+- Translates the `LC_MAIN` file offset into a mapped address.
+- Parses the dyld exports trie, including regular, absolute and re-export metadata.
+- Applies chained rebase/bind fixups for the supported unauthenticated userland pointer formats:
+  - `DYLD_CHAINED_PTR_ARM64E` (1)
+  - `DYLD_CHAINED_PTR_64` (2)
+  - `DYLD_CHAINED_PTR_64_OFFSET` (6)
+  - `DYLD_CHAINED_PTR_ARM64E_USERLAND` (9)
+  - `DYLD_CHAINED_PTR_ARM64E_USERLAND24` (12)
+- Uses an explicit symbol-resolver interface; unresolved strong imports are rejected.
+- Rejects authenticated/PAC pointers and shared-cache pointer formats instead of guessing their target addresses.
+- Does not create executable memory or execute mapped machine code.
+
+### Objective-C runtime metadata
+- Reads Objective-C class lists and class metadata from a loaded image.
+- Reads class names, superclass addresses, instance sizes and class/instance method metadata.
+- Supports classic and relative/small method-list layouts.
+- Supports registered Java bridge methods and basic selector lookup/dispatch.
+- Native Objective-C IMP addresses are recorded, but they cannot be called until an ARM64 instruction backend exists.
+
+### UIKit compatibility subset
+- Android-backed `UIView`, `UILabel` and `UIButton` wrappers.
+- Basic frames, subviews, text, colors, visibility, alpha, enabled state and touch-up-inside callbacks.
+- This is a deliberately small Android view bridge, not Apple's complete UIKit implementation.
+
+### Tests and CI
+- Unit tests cover Mach-O/plist parsing, chained fixup decoding and walking, bind import metadata, dyld segment mapping, rebase/bind application, slide handling, export trie parsing, Objective-C classic/relative method lists and explicit rejection of unsupported pointer-authentication/shared-cache cases.
+- GitHub Actions runs unit tests, builds a debug APK and uploads the APK artifact.
+
+## Not implemented yet
+
+- AArch64 instruction interpreter or JIT, and safe invocation of native ARM64 code.
+- Complete dependency loading and symbol resolution across the app's full dylib/framework graph.
+- Pointer-authentication signing/authenticated chained fixups.
+- Shared-cache integration and dyld closure support.
+- Legacy `LC_DYLD_INFO` rebase/bind opcode interpreter.
+- Full Objective-C semantics: categories, protocols, ivar layout/access, blocks, ARC/runtime edge cases and native IMP invocation.
+- Foundation, CoreFoundation, CoreGraphics, UIKit view controllers, Auto Layout, event loop and broad API coverage.
+- iOS services such as sandbox, keychain, entitlements, notifications, networking integration, media and app lifecycle.
+- End-to-end IPA launch and compatibility testing with real third-party apps.
+
+ARM64 support does not by itself make an iOS binary executable on Android. A working app needs the CPU/ABI layer, dyld-compatible loading, Objective-C dispatch, frameworks and OS services to agree.
 
 ## Build and tests
-
-CI runs:
 
 ```bash
 gradle --no-daemon testDebugUnitTest
@@ -51,11 +72,9 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Next engineering milestones
 
-1. Add more chain layouts and decode supported pointer types with real sample binaries.
-2. Resolve chained bind ordinals against the import table without applying them.
-3. Build a restricted native loader test harness for a purpose-built ARM64 sample.
-4. Resolve dependencies and symbols for a self-contained sample image.
-5. Prototype Objective-C runtime and a minimal Foundation subset.
-6. Add graphics/event-loop compatibility only after code loading and runtime calls are proven.
-
-ARM64 support alone does not imply iOS compatibility: iOS binaries also depend on Apple ABI, runtime libraries and OS services that Android does not provide.
+1. Build an AArch64 execution backend with strict memory permissions and instruction-level tests.
+2. Implement dependency graph loading and symbol resolution for a controlled set of system libraries.
+3. Extend Objective-C runtime metadata and native method dispatch on top of the CPU backend.
+4. Expand Foundation/CoreFoundation and graphics/event-loop primitives.
+5. Increase UIKit coverage in small, testable API groups.
+6. Only then attempt an end-to-end app launch, starting with a purpose-built sample binary.
