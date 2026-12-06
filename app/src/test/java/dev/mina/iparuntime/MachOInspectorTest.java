@@ -111,6 +111,21 @@ public class MachOInspectorTest {
         assertTrue(report, report.contains("offset=0x5000"));
     }
 
+    @Test public void locatesChainedFixupsBlob() {
+        ByteBuffer b = ByteBuffer.allocate(32 + 16 + 60).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2);
+        b.putInt(1).putInt(16).putInt(0).putInt(0);
+        b.putInt(0x80000034).putInt(16).putInt(48).putInt(60);
+        b.position(48);
+        b.putInt(0).putInt(28).putInt(60).putInt(60).putInt(0).putInt(1).putInt(0);
+        b.putInt(1).putInt(8).putInt(24).putShort((short)0x4000).putShort((short)7);
+        b.putLong(0x100000000L).putInt(0).putShort((short)1).putShort((short)0);
+        long[] range = MachOInspector.findChainedFixupsRange(b.array());
+        assertNotNull(range);
+        assertEquals(48L,range[0]);
+        assertEquals(60L,range[1]);
+    }
+
     @Test public void rejectsUnrecognizedMagic() {
         assertNull(MachOInspector.describe(new byte[] {1,2,3,4,5,6,7,8}));
     }
