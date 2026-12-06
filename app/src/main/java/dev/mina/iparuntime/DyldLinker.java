@@ -13,8 +13,8 @@ import java.util.Set;
  * Minimal multi-image dyld-style dependency loader.
  *
  * It resolves ordinary dependency ordinals, self/main/flat/weak lookup, export
- * trie symbols and re-exports. Dependency cycles encountered while a binary's
- * fixups are being applied are rejected rather than being partially linked.
+ * trie symbols and re-exports. It maps the dependency graph first, then applies
+ * chained fixups in a second pass so ordinary dylib cycles can be resolved.
  */
 final class DyldLinker {
     interface LibraryProvider {
@@ -33,7 +33,6 @@ final class DyldLinker {
     private final SlideProvider slideProvider;
     private final Map<String, DyldRuntime.LoadedImage> loaded = new LinkedHashMap<>();
     private final IdentityHashMap<DyldRuntime.LoadedImage, String> imageNames = new IdentityHashMap<>();
-    private final Set<String> loading = new HashSet<>();
     private String mainInstallName;
     private DyldRuntime.LoadedImage mainImage;
 
@@ -51,6 +50,15 @@ final class DyldLinker {
         mainInstallName = installName;
         mainImage = loadImage(installName, mainMachO);
         preloadDependencies(mainImage, new HashSet<String>());
+
+        // Phase two: all reachable images now have mapped segments and exports.
+        // Resolve bindings only after the graph exists, which permits A <-> B cycles.
+        for (Map.Entry<String, DyldRuntime.LoadedImage> entry
+                : new ArrayList<>(loaded.entrySet())) {
+            final String imageName = entry.getKey();
+            DyldRuntime.applyFixups(entry.getValue(),
+                    (requester, symbol) -> resolveImport(imageName, requester, symbol));
+        }
         return mainImage;
     }
 
@@ -74,22 +82,14 @@ final class DyldLinker {
     private DyldRuntime.LoadedImage loadImage(String installName, byte[] bytes) {
         DyldRuntime.LoadedImage existing = loaded.get(installName);
         if (existing != null) return existing;
-        if (loading.contains(installName))
-            throw new IllegalArgumentException("cyclic dependency encountered while applying fixups: " + installName);
         if (loaded.size() >= MAX_IMAGES)
             throw new IllegalArgumentException("dyld image count exceeds safety limit");
 
-        loading.add(installName);
-        try {
-            long slide = slideProvider.slideFor(installName);
-            DyldRuntime.LoadedImage image = DyldRuntime.load(bytes, slide,
-                    (requester, symbol) -> resolveImport(installName, requester, symbol));
-            loaded.put(installName, image);
-            imageNames.put(image, installName);
-            return image;
-        } finally {
-            loading.remove(installName);
-        }
+        long slide = slideProvider.slideFor(installName);
+        DyldRuntime.LoadedImage image = DyldRuntime.map(bytes, slide);
+        loaded.put(installName, image);
+        imageNames.put(image, installName);
+        return image;
     }
 
     private long resolveImport(String requesterName, DyldRuntime.LoadedImage requester,
@@ -121,8 +121,6 @@ final class DyldLinker {
     private DyldRuntime.LoadedImage loadDependency(String installName) throws Exception {
         DyldRuntime.LoadedImage image = loaded.get(installName);
         if (image != null) return image;
-        if (loading.contains(installName))
-            throw new IllegalArgumentException("cyclic dylib dependency requires two-phase mapping: " + installName);
         byte[] bytes = libraryProvider.load(installName);
         if (bytes == null) throw new IllegalArgumentException("dylib not found: " + installName);
         return loadImage(installName, bytes);

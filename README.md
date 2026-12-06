@@ -2,7 +2,7 @@
 
 Android research project building a constrained iOS binary-compatibility runtime. The current build is an early prototype, not a general IPA emulator.
 
-## Current status — alpha 0.14 (limited Darwin SVC bridge)
+## Current status — alpha 0.15 (two-phase dyld dependency graph)
 
 **Instagram and Telegram iOS IPAs do not run yet.** The project now links a limited graph of Mach-O images, maps them into one AArch64 address space and can invoke a small tested subset of exported native code.
 
@@ -21,7 +21,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 - Resolves self, positive dependency ordinals, main-executable, flat and weak lookup forms.
 - Resolves exported symbols and follows export-trie re-exports.
 - Applies import binds against the resolved export address.
-- Exposes the loaded image graph; cyclic dependencies encountered during one-pass fixup are explicitly rejected.
+- Uses a two-pass model: maps the reachable dylib graph first, then applies chained fixups; ordinary cyclic dylib dependencies can now resolve against already-mapped exports.
 
 #### AArch64 CPU interpreter
 - X0–X30, SP, PC and NZCV flag state.
@@ -48,7 +48,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 
 - No complete AArch64 ISA, NEON, crypto/SHA/AES, FP edge cases, SVE or JIT.
 - Only a few Darwin syscalls are implemented (`write`, `getpid`, `exit`); no general libSystem, file I/O, sockets, thread scheduler, TLS, signals or process model.
-- No complete dyld shared cache, pointer authentication, legacy rebase/bind opcode streams or two-phase cyclic dependency linking.
+- No complete dyld shared cache, pointer authentication or legacy rebase/bind opcode streams; two-phase mapping covers ordinary dependency cycles but not every dyld initialization/closure behavior.
 - No complete Objective-C semantics: ARC edge cases, blocks, categories/protocol semantics and full runtime APIs remain incomplete.
 - No Foundation/CoreFoundation, CoreGraphics, UIKit view controllers, Auto Layout, event loop or broad UIKit coverage.
 - No complete app sandbox, keychain, entitlements, notifications, media or lifecycle services.

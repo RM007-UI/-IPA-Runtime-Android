@@ -40,6 +40,13 @@ final class DyldRuntime {
     private DyldRuntime() {}
 
     static LoadedImage load(byte[] file, long slide, SymbolResolver resolver) {
+        LoadedImage image = map(file, slide);
+        applyFixups(image, resolver);
+        return image;
+    }
+
+    /** Maps segments and parses exports without applying imports/rebases. */
+    static LoadedImage map(byte[] file, long slide) {
         if (file == null || file.length < 32) throw new IllegalArgumentException("Mach-O input is truncated");
         long[] slice = MachOInspector.findArm64SliceRange(file);
         if (slice == null) throw new IllegalArgumentException("no complete ARM64 Mach-O slice");
@@ -200,12 +207,19 @@ final class DyldRuntime {
         }
 
         if (fixupsOffset >= 0 && fixupsSize > 0) {
-            byte[] blob = readLinkeditBlob(file, sliceBaseLong, sliceSize, fixupsOffset, fixupsSize);
-            applyChainedFixups(result, blob, resolver);
+            result.pendingChainedFixups = readLinkeditBlob(file, sliceBaseLong, sliceSize, fixupsOffset, fixupsSize);
         } else if (hasLegacyDyldInfo) {
             result.warnings.add("LC_DYLD_INFO opcode streams are detected but not yet relocated.");
         }
         return result;
+    }
+
+    /** Applies pending chained fixups after every image in the dependency graph has been mapped. */
+    static void applyFixups(LoadedImage image, SymbolResolver resolver) {
+        if (image == null) throw new IllegalArgumentException("loaded image is required");
+        if (image.fixupsApplied || image.pendingChainedFixups == null) return;
+        applyChainedFixups(image, image.pendingChainedFixups, resolver);
+        image.pendingChainedFixups = null;
     }
 
     private static byte[] readLinkeditBlob(byte[] file, long sliceBase, long sliceSize,
@@ -426,6 +440,7 @@ final class DyldRuntime {
         long rebaseCount;
         int importCount;
         boolean fixupsApplied;
+        byte[] pendingChainedFixups;
 
         LoadedImage(List<Segment> segments, List<Section> sections, List<String> dependencies,
                     String installName, long preferredBase, long slide, boolean legacy) {
