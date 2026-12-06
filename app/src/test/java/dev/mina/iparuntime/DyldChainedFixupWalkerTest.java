@@ -42,6 +42,15 @@ public class DyldChainedFixupWalkerTest {
         assertTrue(result,result.contains("No pointer was changed"));
     }
 
+    @Test public void walks32BitCacheChainWithFourBytePointerWords() {
+        byte[] image=sampleImage(0x100,0x1234567L,4);
+        String result=DyldChainedFixupWalker.inspect(image);
+        assertTrue(result,result.contains("Chained pointer walk: completed"));
+        assertTrue(result,result.contains("Pointer words decoded: 1"));
+        assertTrue(result,result.contains("Rebase entries: 1"));
+        assertTrue(result,result.contains("target=0x1234567"));
+    }
+
     @Test public void rejectsPointerWordThatCrossesPageBoundary() {
         byte[] image=sampleImage(0x0ffc,0x1234L,2);
         String result=DyldChainedFixupWalker.inspect(image);
