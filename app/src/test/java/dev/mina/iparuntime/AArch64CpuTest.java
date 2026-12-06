@@ -332,7 +332,7 @@ public class AArch64CpuTest {
     @Test public void darwinWriteRejectsInvalidFileDescriptorAndSetsCarry() {
         DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
         byte[] code = words(
-                0xd2800040, // movz x0, #2
+                0xd2800060, // movz x0, #3 (unsupported descriptor)
                 0xd2800090, // movz x16, #4
                 0xd4001001, // svc #0x80
                 0xd65f03c0
