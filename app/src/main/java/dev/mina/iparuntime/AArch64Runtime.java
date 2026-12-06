@@ -73,6 +73,20 @@ final class AArch64Runtime {
                 selectorAddress, selector, arguments, instructionBudget);
     }
 
+    static AArch64Runtime withDarwin(DyldLinker.LibraryProvider fallbackLibraries,
+                                        DyldLinker.SlideProvider slideProvider,
+                                        DarwinSyscallBridge.OutputSink output,
+                                        long processId) {
+        DarwinRuntimeEnvironment environment =
+                new DarwinRuntimeEnvironment(fallbackLibraries,output,processId);
+        DyldLinker linker = new DyldLinker(environment,slideProvider);
+        return new AArch64Runtime(linker,environment);
+    }
+
+    DyldRuntime.LoadedImage linkedImage(String installName) {
+        return linker.image(installName);
+    }
+
     private void ensureLoaded() {
         if (mainImage == null || cpu == null || objc == null)
             throw new IllegalStateException("runtime session has not loaded a main image");
