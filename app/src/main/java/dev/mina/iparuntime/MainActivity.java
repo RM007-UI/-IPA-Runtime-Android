@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
         List<String> binaries = new ArrayList<>();
         String appRoot = null;
         int fileCount = 0;
+        boolean didPointerWalk = false;
 
         try (ZipFile zip = new ZipFile(temp)) {
             Enumeration<? extends ZipEntry> en = zip.entries();
@@ -120,7 +121,12 @@ public class MainActivity extends Activity {
                             if (info != null) {
                                 String loadPlan = MachOLoadPlan.inspect(exact, e.getSize());
                                 String fixups = inspectChainedFixups(zip, e, exact);
-                                binaries.add(name + "\n    " + info + loadPlan + fixups);
+                                String pointerWalk = "";
+                                if (!didPointerWalk) {
+                                    pointerWalk = inspectPointerChains(zip, e);
+                                    didPointerWalk = true;
+                                }
+                                binaries.add(name + "\n    " + info + loadPlan + fixups + pointerWalk);
                             }
                         }
                     } catch (Exception ignored) { }
@@ -168,6 +174,32 @@ public class MainActivity extends Activity {
         report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ dyld، Objective-C Runtime و Foundation/UIKit هنوز پیاده‌سازی نشده‌اند.");
         temp.delete();
         return report.toString();
+    }
+
+    private static final long MAX_POINTER_WALK_IMAGE = 64L * 1024L * 1024L;
+
+    private static String inspectPointerChains(ZipFile zip, ZipEntry entry) {
+        long size = entry.getSize();
+        if (size <= 0 || size > MAX_POINTER_WALK_IMAGE)
+            return "\\nPointer-chain walk skipped (executable exceeds 64 MiB or size is unknown).";
+        try (InputStream in = zip.getInputStream(entry)) {
+            byte[] image = readAllBounded(in, (int)MAX_POINTER_WALK_IMAGE);
+            return "\\n" + DyldChainedFixupWalker.inspect(image);
+        } catch (Exception ex) {
+            return "\\nPointer-chain walk unavailable: " + ex.getMessage();
+        }
+    }
+
+    private static byte[] readAllBounded(InputStream in, int maxBytes) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[32 * 1024];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            if ((long)out.size() + n > maxBytes)
+                throw new IllegalArgumentException("executable exceeds in-memory analysis limit");
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
     }
 
     private static String inspectChainedFixups(ZipFile zip, ZipEntry entry, byte[] prefix) {
