@@ -1,39 +1,51 @@
 # IPA Runtime Android
 
-پروژهٔ پژوهشی برای بررسی بسته‌های iOS روی اندروید و توسعهٔ تدریجی اجزای لازم برای یک compatibility runtime.
+Independent Android research project for inspecting iOS IPA bundles and developing the foundations of a native compatibility runtime.
 
-## وضعیت فعلی — alpha 0.2
+## Current status — alpha 0.3 (analysis milestone)
 
-این نسخه هنوز **شبیه‌ساز iOS نیست** و برنامه‌های IPA را اجرا نمی‌کند.
+**This is not yet an iOS emulator and does not execute IPA applications.** The current deliverable is an APK that inspects app bundles and executable metadata.
 
-قابلیت‌های پیاده‌سازی‌شده:
-- انتخاب فایل IPA از حافظهٔ دستگاه
-- خواندن ساختار ZIP و مسیر استاندارد `Payload/*.app`
-- استخراج اطلاعات اصلی `Info.plist` در قالب XML و binary plist: نام، Bundle ID، نسخه، Build، حداقل نسخهٔ iOS و فایل اجرایی
-- شناسایی سربرگ‌های Mach-O و Universal/FAT و گزارش معماری‌های موجود
-- ساخت APK آزمایشی با GitHub Actions
+### Implemented
+- Android file picker for IPA archives.
+- ZIP bundle scan and primary `Payload/*.app` discovery.
+- XML and binary `Info.plist` parsing for common app metadata.
+- Mach-O thin 32/64-bit and FAT/Universal architecture recognition.
+- Load-command parsing for:
+  - linked dylibs and RPATH entries
+  - ARM64 segments and virtual/file ranges
+  - entry-point and symbol-table metadata
+  - code-signature and encryption flags
+  - platform, minimum iOS version, SDK version and UUID
+  - dyld info, chained-fixup and exports-trie metadata
+- CI unit tests for Mach-O parsing and binary plist handling.
+- GitHub Actions builds and uploads a debug APK.
 
-محدودیت‌های فعلی:
-- برخی انواع کم‌کاربرد یا پیچیدهٔ object در binary plist هنوز پشتیبانی نمی‌شوند و باید با نمونه‌های واقعی آزموده شوند.
-- load commandها، زنجیرهٔ وابستگی dylib/framework، dyld، Objective-C runtime و APIهای Foundation/UIKit پیاده‌سازی نشده‌اند.
-- هیچ کد اجرایی iOS بارگذاری یا اجرا نمی‌شود؛ بنابراین Instagram و Telegram نسخهٔ iOS در این مرحله قابل اجرا نیستند.
+### Not implemented yet
+- Mach-O images are **not mapped or executed**.
+- No dyld-compatible dynamic linker or relocation/fixup engine.
+- No Objective-C runtime, Foundation, UIKit, CoreGraphics, or iOS kernel/service compatibility.
+- No application signing, keychain, sandbox, notification, media, or lifecycle emulation.
+- Modern iOS Instagram and Telegram cannot run in this version.
 
-## ساخت
+## Build and tests
 
-با Android Studio باز کنید یا از Gradle استفاده کنید:
+CI runs:
 
 ```bash
-gradle assembleDebug
+gradle --no-daemon testDebugUnitTest
+gradle --no-daemon assembleDebug
 ```
 
-خروجی: `app/build/outputs/apk/debug/app-debug.apk`
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## مسیر توسعه
+## Next engineering milestones
 
-1. پشتیبانی کامل از binary plist
-2. parser امن Mach-O load commands و fat slices
-3. تحلیل وابستگی‌ها و نسخهٔ هدف iOS
-4. ساخت تست‌هارنس برای نمونه‌های بی‌خطر ARM64
-5. بررسی معماری loader و runtime سازگار؛ سپس لایه‌های محدود Foundation و UIKit
+1. Parse all required Mach-O load commands, chained-fixup structures and relocation types.
+2. Build a safe segment-map planner and validate an ARM64 image layout without executing it.
+3. Prototype a minimal loader against a purpose-built test binary.
+4. Add dyld-style dependency resolution and Objective-C runtime compatibility.
+5. Implement carefully scoped Foundation and graphics/event-loop subsets.
+6. Maintain an app compatibility matrix; commercial apps are not considered supported until tested end-to-end.
 
-هیچ framework اختصاصی اپل یا فایل اجرایی برنامه‌های تجاری در مخزن قرار نگرفته است.
+Do not interpret ARM64 support as iOS compatibility: Mach-O binaries depend on Apple ABI, runtime libraries and system services which Android does not provide.
