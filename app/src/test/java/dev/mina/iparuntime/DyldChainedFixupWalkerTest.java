@@ -7,7 +7,7 @@ import org.junit.Test;
 
 public class DyldChainedFixupWalkerTest {
     private static byte[] sampleImage(int chainStart, long pointerWord, int pointerFormat) {
-        ByteBuffer b=ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer b=ByteBuffer.allocate(12288).order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2);
         b.putInt(2).putInt(88).putInt(0).putInt(0);
 
