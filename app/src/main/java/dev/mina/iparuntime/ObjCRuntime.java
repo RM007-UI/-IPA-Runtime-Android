@@ -1,0 +1,262 @@
+package dev.mina.iparuntime;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Bounded Objective-C metadata reader and bridge dispatcher.
+ *
+ * It registers class records and method metadata from a loaded ARM64 image.
+ * Native IMP addresses are metadata only: a native ARM64 CPU/JIT backend is
+ * required before those machine-code implementations can be invoked.
+ */
+final class ObjCRuntime {
+    private static final int MAX_CLASSES = 100000;
+    private static final int MAX_METHODS_PER_LIST = 100000;
+    private static final long MAX_METHOD_LIST_BYTES = 16L * 1024L * 1024L;
+
+    interface BridgeMethod {
+        Object invoke(RuntimeObject receiver, Object... arguments);
+    }
+
+    private final DyldRuntime.LoadedImage image;
+    private final Map<Long, ObjCClass> classesByAddress = new LinkedHashMap<>();
+    private final Map<String, ObjCClass> classesByName = new LinkedHashMap<>();
+    private final Map<String, BridgeMethod> bridgeMethods = new LinkedHashMap<>();
+    private final List<String> warnings = new ArrayList<>();
+
+    private ObjCRuntime(DyldRuntime.LoadedImage image) {
+        if (image == null) throw new IllegalArgumentException("loaded image is required");
+        this.image = image;
+    }
+
+    static ObjCRuntime load(DyldRuntime.LoadedImage image) {
+        ObjCRuntime runtime = new ObjCRuntime(image);
+        runtime.readClassList("__objc_classlist");
+        runtime.readClassList("__objc_nlclslist");
+        return runtime;
+    }
+
+    private void readClassList(String sectionName) {
+        DyldRuntime.Section section = image.findSection(sectionName);
+        if (section == null || section.size == 0) return;
+        if ((section.size & 7L) != 0) {
+            warnings.add(sectionName + " size is not pointer aligned");
+        }
+        long count = section.size / 8L;
+        if (count > MAX_CLASSES) {
+            warnings.add(sectionName + " exceeds class-count limit");
+            return;
+        }
+        for (long i = 0; i < count; i++) {
+            try {
+                long address = image.readPointer(section.address + i * 8L);
+                if (address == 0 || classesByAddress.containsKey(address)) continue;
+                ObjCClass parsed = readClass(address);
+                if (parsed == null) continue;
+                classesByAddress.put(address, parsed);
+                ObjCClass previous = classesByName.put(parsed.name, parsed);
+                if (previous != null && previous.address != parsed.address) {
+                    warnings.add("duplicate Objective-C class name: " + parsed.name);
+                }
+            } catch (RuntimeException ex) {
+                warnings.add(sectionName + " entry " + i + " rejected: " + safeMessage(ex));
+            }
+        }
+    }
+
+    private ObjCClass readClass(long classAddress) {
+        long superAddress = image.readPointer(classAddress + 8);
+        long isaAddress = image.readPointer(classAddress);
+        long dataBits = image.readPointer(classAddress + 32);
+        long roAddress = dataBits & ~7L;
+        if (roAddress == 0) return null;
+
+        long nameAddress = image.readPointer(roAddress + 24);
+        if (nameAddress == 0) return null;
+        String name = image.readCString(nameAddress);
+        if (name.isEmpty()) return null;
+
+        int flags = image.readInt32(roAddress);
+        int instanceStart = image.readInt32(roAddress + 4);
+        int instanceSize = image.readInt32(roAddress + 8);
+        long methodsAddress = image.readPointer(roAddress + 32);
+        List<ObjCMethod> methods = methodsAddress == 0
+                ? Collections.emptyList() : readMethodList(image, methodsAddress, name, false);
+
+        List<ObjCMethod> classMethods = Collections.emptyList();
+        if (isaAddress != 0) {
+            try {
+                long metaBits = image.readPointer(isaAddress + 32);
+                long metaRo = metaBits & ~7L;
+                if (metaRo != 0) {
+                    long metaMethods = image.readPointer(metaRo + 32);
+                    if (metaMethods != 0) classMethods = readMethodList(image, metaMethods, name, true);
+                }
+            } catch (RuntimeException ex) {
+                warnings.add("metaclass methods unavailable for " + name + ": " + safeMessage(ex));
+            }
+        }
+
+        return new ObjCClass(classAddress, isaAddress, superAddress, name, flags,
+                instanceStart, instanceSize, methods, classMethods);
+    }
+
+    static List<ObjCMethod> readMethodList(DyldRuntime.LoadedImage image, long listAddress,
+                                           String ownerClass, boolean classMethod) {
+        if (listAddress == 0) return Collections.emptyList();
+        int rawFlags = image.readInt32(listAddress);
+        boolean relative = (rawFlags & 0x80000000) != 0;
+        boolean directSelectors = (rawFlags & 0x40000000) != 0;
+        int entrySize = rawFlags & 0xffff;
+        int minimumEntrySize = relative ? 12 : 24;
+        if (entrySize < minimumEntrySize || entrySize > 4096)
+            throw new IllegalArgumentException("Objective-C method entry size is invalid");
+
+        long count = image.readInt32(listAddress + 4) & 0xffffffffL;
+        if (count > MAX_METHODS_PER_LIST || count * entrySize > MAX_METHOD_LIST_BYTES)
+            throw new IllegalArgumentException("Objective-C method list exceeds safety limits");
+
+        List<ObjCMethod> result = new ArrayList<>((int) count);
+        long entries = listAddress + 8;
+        for (int i = 0; i < (int) count; i++) {
+            long entry = entries + (long) i * entrySize;
+            long nameAddress;
+            long typesAddress;
+            long implementation;
+            if (relative) {
+                nameAddress = relativeAddress(entry, image.readInt32(entry));
+                if (!directSelectors) nameAddress = image.readPointer(nameAddress);
+                typesAddress = relativeAddress(entry + 4, image.readInt32(entry + 4));
+                implementation = relativeAddress(entry + 8, image.readInt32(entry + 8));
+            } else {
+                nameAddress = image.readPointer(entry);
+                typesAddress = image.readPointer(entry + 8);
+                implementation = image.readPointer(entry + 16);
+            }
+            if (nameAddress == 0) continue;
+            String selector = image.readCString(nameAddress);
+            if (selector.isEmpty()) continue;
+            String types = typesAddress == 0 ? "" : image.readCString(typesAddress);
+            result.add(new ObjCMethod(ownerClass, selector, types, implementation, classMethod));
+        }
+        return result;
+    }
+
+    private static long relativeAddress(long fieldAddress, int delta) {
+        try {
+            return Math.addExact(fieldAddress, (long) delta);
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException("relative Objective-C method pointer overflow", ex);
+        }
+    }
+
+    void registerBridgeMethod(String className, String selector, BridgeMethod implementation) {
+        if (className == null || selector == null || implementation == null)
+            throw new IllegalArgumentException("class, selector and bridge implementation are required");
+        if (!classesByName.containsKey(className))
+            throw new IllegalArgumentException("Objective-C class not found: " + className);
+        bridgeMethods.put(methodKey(className, selector), implementation);
+    }
+
+    RuntimeObject alloc(String className) {
+        ObjCClass type = classesByName.get(className);
+        if (type == null) throw new IllegalArgumentException("Objective-C class not found: " + className);
+        return new RuntimeObject(type);
+    }
+
+    Object sendMessage(RuntimeObject receiver, String selector, Object... arguments) {
+        if (receiver == null || selector == null) throw new IllegalArgumentException("receiver and selector are required");
+        ObjCClass type = receiver.type;
+        while (type != null) {
+            BridgeMethod bridge = bridgeMethods.get(methodKey(type.name, selector));
+            if (bridge != null) return bridge.invoke(receiver, arguments);
+            if (containsMethod(type.instanceMethods, selector)) {
+                throw new UnsupportedOperationException("native IMP for " + type.name + " " + selector
+                        + " is parsed but cannot run until the ARM64 instruction backend exists");
+            }
+            type = classesByAddress.get(type.superclassAddress);
+        }
+        throw new IllegalArgumentException("unrecognized selector: " + selector);
+    }
+
+    boolean respondsToSelector(String className, String selector) {
+        ObjCClass type = classesByName.get(className);
+        while (type != null) {
+            if (bridgeMethods.containsKey(methodKey(type.name, selector))
+                    || containsMethod(type.instanceMethods, selector)) return true;
+            type = classesByAddress.get(type.superclassAddress);
+        }
+        return false;
+    }
+
+    ObjCClass findClass(String name) { return classesByName.get(name); }
+    int classCount() { return classesByAddress.size(); }
+    List<String> warnings() { return Collections.unmodifiableList(warnings); }
+    List<ObjCClass> classes() { return Collections.unmodifiableList(new ArrayList<>(classesByName.values())); }
+
+    private static boolean containsMethod(List<ObjCMethod> methods, String selector) {
+        for (ObjCMethod method : methods) if (selector.equals(method.selector)) return true;
+        return false;
+    }
+
+    private static String methodKey(String className, String selector) {
+        return className + "\u0000" + selector;
+    }
+
+    private static String safeMessage(Exception ex) {
+        String message = ex.getMessage();
+        return message == null || message.trim().isEmpty() ? ex.getClass().getSimpleName() : message;
+    }
+
+    static final class ObjCClass {
+        final long address, metaclassAddress, superclassAddress;
+        final String name;
+        final int flags, instanceStart, instanceSize;
+        final List<ObjCMethod> instanceMethods, classMethods;
+
+        ObjCClass(long address, long metaclassAddress, long superclassAddress, String name,
+                  int flags, int instanceStart, int instanceSize,
+                  List<ObjCMethod> instanceMethods, List<ObjCMethod> classMethods) {
+            this.address = address;
+            this.metaclassAddress = metaclassAddress;
+            this.superclassAddress = superclassAddress;
+            this.name = name;
+            this.flags = flags;
+            this.instanceStart = instanceStart;
+            this.instanceSize = instanceSize;
+            this.instanceMethods = Collections.unmodifiableList(new ArrayList<>(instanceMethods));
+            this.classMethods = Collections.unmodifiableList(new ArrayList<>(classMethods));
+        }
+
+        boolean hasInstanceMethod(String selector) { return containsMethod(instanceMethods, selector); }
+        boolean hasClassMethod(String selector) { return containsMethod(classMethods, selector); }
+    }
+
+    static final class ObjCMethod {
+        final String ownerClass, selector, typeEncoding;
+        final long implementation;
+        final boolean classMethod;
+
+        ObjCMethod(String ownerClass, String selector, String typeEncoding,
+                   long implementation, boolean classMethod) {
+            this.ownerClass = ownerClass;
+            this.selector = selector;
+            this.typeEncoding = typeEncoding;
+            this.implementation = implementation;
+            this.classMethod = classMethod;
+        }
+    }
+
+    static final class RuntimeObject {
+        final ObjCClass type;
+        private final Map<String, Object> values = new LinkedHashMap<>();
+        RuntimeObject(ObjCClass type) { this.type = type; }
+        String className() { return type.name; }
+        void setValue(String key, Object value) { values.put(key, value); }
+        Object value(String key) { return values.get(key); }
+    }
+}
