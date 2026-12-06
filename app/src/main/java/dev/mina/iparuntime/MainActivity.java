@@ -168,7 +168,11 @@ public class MainActivity extends Activity {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int n;
-        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        while ((n = in.read(buffer)) != -1) {
+            if ((long) out.size() + n > 32L * 1024L * 1024L)
+                throw new IllegalArgumentException("Info.plist exceeds 32 MiB");
+            out.write(buffer, 0, n);
+        }
         return out.toByteArray();
     }
 
