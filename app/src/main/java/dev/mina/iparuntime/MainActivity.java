@@ -119,7 +119,8 @@ public class MainActivity extends Activity {
                             String info = MachOInspector.describe(exact);
                             if (info != null) {
                                 String loadPlan = MachOLoadPlan.inspect(exact, e.getSize());
-                                binaries.add(name + "\n    " + info + loadPlan);
+                                String fixups = inspectChainedFixups(zip, e, exact);
+                                binaries.add(name + "\n    " + info + loadPlan + fixups);
                             }
                         }
                     } catch (Exception ignored) { }
@@ -167,6 +168,45 @@ public class MainActivity extends Activity {
         report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ dyld، Objective-C Runtime و Foundation/UIKit هنوز پیاده‌سازی نشده‌اند.");
         temp.delete();
         return report.toString();
+    }
+
+    private static String inspectChainedFixups(ZipFile zip, ZipEntry entry, byte[] prefix) {
+        long[] range = MachOInspector.findChainedFixupsRange(prefix);
+        if (range == null) return "\\nChained fixups: no visible ARM64 LC_DYLD_CHAINED_FIXUPS command";
+        long offset = range[0], size = range[1], entrySize = entry.getSize();
+        if (offset < 0 || size < 28 || size > 16L * 1024L * 1024L)
+            return "\\nChained fixups: skipped (invalid or over 16 MiB)";
+        if (entrySize >= 0 && (offset > entrySize || size > entrySize - offset))
+            return "\\nChained fixups: rejected (data range exceeds executable)";
+        try (InputStream in = zip.getInputStream(entry)) {
+            skipFully(in, offset);
+            byte[] blob = readExactly(in, (int)size);
+            return "\\n" + DyldChainedFixupsReader.inspect(blob);
+        } catch (Exception ex) {
+            return "\\nChained fixups: could not read data (" + ex.getMessage() + ")";
+        }
+    }
+
+    private static void skipFully(InputStream in, long count) throws Exception {
+        while (count > 0) {
+            long skipped = in.skip(count);
+            if (skipped > 0) count -= skipped;
+            else {
+                if (in.read() < 0) throw new java.io.EOFException("unexpected end while seeking fixups");
+                count--;
+            }
+        }
+    }
+
+    private static byte[] readExactly(InputStream in, int size) throws Exception {
+        byte[] data = new byte[size];
+        int offset = 0;
+        while (offset < size) {
+            int n = in.read(data, offset, size - offset);
+            if (n < 0) throw new java.io.EOFException("truncated fixups blob");
+            if (n > 0) offset += n;
+        }
+        return data;
     }
 
     private static byte[] readAll(InputStream in) throws Exception {
