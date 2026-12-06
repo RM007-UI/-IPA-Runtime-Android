@@ -1,0 +1,587 @@
+package dev.mina.iparuntime;
+
+/**
+ * Small, bounded AArch64 interpreter for test programs and future iOS runtime
+ * work. It executes a documented subset of A64 instructions; unsupported
+ * opcodes trap instead of being guessed or silently skipped.
+ *
+ * This is an interpreter, not a JIT. It does not by itself provide Darwin
+ * syscalls, dyld shared-cache services, PAC, or Apple's framework APIs.
+ */
+final class AArch64Cpu {
+    private static final long DEFAULT_STACK_BASE = 0x00007fff00000000L;
+    private static final int DEFAULT_STACK_SIZE = 1024 * 1024;
+    private static final long DEFAULT_MAX_STEPS = 10_000_000L;
+
+    interface Memory {
+        long read(long address, int width);
+        void write(long address, int width, long value);
+        int fetch32(long address);
+    }
+
+    interface HostCalls {
+        long handleSvc(AArch64Cpu cpu, int immediate);
+    }
+
+    static final class RunResult {
+        final long instructions;
+        final long pc;
+        final long x0;
+        final boolean halted;
+
+        RunResult(long instructions, long pc, long x0, boolean halted) {
+            this.instructions = instructions;
+            this.pc = pc;
+            this.x0 = x0;
+            this.halted = halted;
+        }
+    }
+
+    private final Memory memory;
+    private final HostCalls hostCalls;
+    private final long[] x = new long[31];
+    private long sp;
+    private long pc;
+    private long instructions;
+    private boolean n, z, c, v;
+    private boolean halted;
+
+    AArch64Cpu(Memory memory, HostCalls hostCalls) {
+        if (memory == null) throw new IllegalArgumentException("CPU memory is required");
+        this.memory = memory;
+        this.hostCalls = hostCalls;
+    }
+
+    static AArch64Cpu forImage(DyldRuntime.LoadedImage image, HostCalls hostCalls) {
+        return forImage(image, hostCalls, DEFAULT_STACK_SIZE);
+    }
+
+    static AArch64Cpu forImage(DyldRuntime.LoadedImage image, HostCalls hostCalls, int stackSize) {
+        if (image == null) throw new IllegalArgumentException("loaded image is required");
+        if (stackSize < 64 * 1024 || stackSize > 64 * 1024 * 1024)
+            throw new IllegalArgumentException("stack size must be between 64 KiB and 64 MiB");
+        int aligned = (stackSize + 4095) & ~4095;
+        ImageMemory memory = new ImageMemory(image, DEFAULT_STACK_BASE, aligned);
+        AArch64Cpu cpu = new AArch64Cpu(memory, hostCalls);
+        cpu.sp = memory.stackTop();
+        return cpu;
+    }
+
+    long register(int index) {
+        checkRegister(index);
+        return x[index];
+    }
+
+    void setRegister(int index, long value) {
+        checkRegister(index);
+        x[index] = value;
+    }
+
+    long stackPointer() { return sp; }
+    void setStackPointer(long value) {
+        if ((value & 15L) != 0) throw new IllegalArgumentException("AArch64 SP must be 16-byte aligned");
+        sp = value;
+    }
+    long programCounter() { return pc; }
+    void setProgramCounter(long value) {
+        if ((value & 3L) != 0) throw new IllegalArgumentException("AArch64 PC must be 4-byte aligned");
+        pc = value;
+        halted = false;
+    }
+    long instructionCount() { return instructions; }
+    boolean isHalted() { return halted; }
+    boolean negativeFlag() { return n; }
+    boolean zeroFlag() { return z; }
+    boolean carryFlag() { return c; }
+    boolean overflowFlag() { return v; }
+
+    RunResult run(long entryPoint, long maxInstructions) {
+        if (maxInstructions <= 0 || maxInstructions > DEFAULT_MAX_STEPS)
+            throw new IllegalArgumentException("instruction budget must be between 1 and 10,000,000");
+        setProgramCounter(entryPoint);
+        instructions = 0;
+        while (!halted && instructions < maxInstructions) step();
+        if (!halted) {
+            throw new IllegalStateException("AArch64 instruction budget exhausted at 0x"
+                    + Long.toHexString(pc));
+        }
+        return new RunResult(instructions, pc, x[0], true);
+    }
+
+    RunResult run(long entryPoint) {
+        return run(entryPoint, DEFAULT_MAX_STEPS);
+    }
+
+    boolean step() {
+        if (halted) return false;
+        if ((pc & 3L) != 0) throw fault("unaligned instruction address");
+        long instructionAddress = pc;
+        int instruction = memory.fetch32(instructionAddress);
+        pc = addAddress(pc, 4);
+        instructions++;
+
+        if (instruction == 0xd503201f) return true; // NOP
+        if (executeBranchRegister(instruction, instructionAddress)) return !halted;
+        if (executeBranchImmediate(instruction, instructionAddress)) return !halted;
+        if (executeAdr(instruction, instructionAddress)) return true;
+        if (executeMoveWide(instruction)) return true;
+        if (executeAddSubImmediate(instruction)) return true;
+        if (executeAddSubShifted(instruction)) return true;
+        if (executeLogicalShifted(instruction)) return true;
+        if (executeConditionalSelect(instruction)) return true;
+        if (executeMultiplyAdd(instruction)) return true;
+        if (executeLoadStoreUnsigned(instruction)) return true;
+        if (executeLoadStorePair(instruction)) return true;
+        if (executeSvc(instruction)) return true;
+
+        throw fault("unsupported AArch64 opcode 0x" + Integer.toHexString(instruction));
+    }
+
+    private boolean executeMoveWide(int insn) {
+        int kind = insn & 0x7f800000;
+        if (kind != 0x12800000 && kind != 0x52800000 && kind != 0x72800000) return false;
+        boolean is64 = (insn & 0x80000000) != 0;
+        int width = is64 ? 64 : 32;
+        int hw = (insn >>> 21) & 3;
+        if ((!is64 && hw > 1) || hw * 16 >= width)
+            throw fault("invalid MOV wide halfword");
+        int rd = insn & 31;
+        long immediate = (insn >>> 5) & 0xffffL;
+        int shift = hw * 16;
+        long mask = widthMask(width);
+        long value;
+        if (kind == 0x12800000) { // MOVN
+            value = (~(immediate << shift)) & mask;
+        } else if (kind == 0x52800000) { // MOVZ
+            value = (immediate << shift) & mask;
+        } else { // MOVK
+            long old = readReg(rd, width, false);
+            long halfMask = 0xffffL << shift;
+            value = (old & ~halfMask) | (immediate << shift);
+            value &= mask;
+        }
+        writeReg(rd, value, width, false);
+        return true;
+    }
+
+    private boolean executeAddSubImmediate(int insn) {
+        if ((insn & 0x1f000000) != 0x11000000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        boolean subtract = ((insn >>> 30) & 1) != 0;
+        boolean setFlags = ((insn >>> 29) & 1) != 0;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        long immediate = (insn >>> 10) & 0xfffL;
+        if (((insn >>> 22) & 1) != 0) immediate <<= 12;
+        long left = readReg(rn, width, true);
+        long right = immediate & widthMask(width);
+        long result = subtract ? left - right : left + right;
+        result &= widthMask(width);
+        if (setFlags) setAddSubFlags(left, right, result, width, subtract);
+        writeReg(rd, result, width, !setFlags);
+        return true;
+    }
+
+    private boolean executeAddSubShifted(int insn) {
+        if ((insn & 0x1f200000) != 0x0b000000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        boolean subtract = ((insn >>> 30) & 1) != 0;
+        boolean setFlags = ((insn >>> 29) & 1) != 0;
+        int rm = (insn >>> 16) & 31;
+        int shiftType = (insn >>> 22) & 3;
+        int shift = (insn >>> 10) & 0x3f;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        if (shiftType == 3 || (width == 32 && shift >= 32) || shift >= width)
+            throw fault("reserved ADD/SUB shifted-register encoding");
+        long left = readReg(rn, width, false);
+        long right = shiftValue(readReg(rm, width, false), shift, shiftType, width);
+        long result = subtract ? left - right : left + right;
+        result &= widthMask(width);
+        if (setFlags) setAddSubFlags(left, right, result, width, subtract);
+        writeReg(rd, result, width, false);
+        return true;
+    }
+
+    private boolean executeLogicalShifted(int insn) {
+        if ((insn & 0x1f000000) != 0x0a000000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        int opc = (insn >>> 29) & 3;
+        boolean invert = ((insn >>> 21) & 1) != 0;
+        int rm = (insn >>> 16) & 31;
+        int shiftType = (insn >>> 22) & 3;
+        int shift = (insn >>> 10) & 0x3f;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        if ((width == 32 && shift >= 32) || shift >= width)
+            throw fault("invalid logical shift amount");
+        long left = readReg(rn, width, false);
+        long right = shiftValue(readReg(rm, width, false), shift, shiftType, width);
+        if (invert) right = (~right) & widthMask(width);
+        long result;
+        switch (opc) {
+            case 0: result = left & right; break;
+            case 1: result = left | right; break;
+            case 2: result = left ^ right; break;
+            case 3: result = left & right; break; // ANDS/BICS
+            default: throw fault("invalid logical operation");
+        }
+        result &= widthMask(width);
+        if (opc == 3) {
+            n = (result & signBit(width)) != 0;
+            z = result == 0;
+            c = false;
+            v = false;
+        }
+        writeReg(rd, result, width, false);
+        return true;
+    }
+
+    private boolean executeAdr(int insn, long instructionAddress) {
+        int mask = insn & 0x9f000000;
+        if (mask != 0x10000000 && mask != 0x90000000) return false;
+        long immlo = (insn >>> 29) & 3L;
+        long immhi = (insn >>> 5) & 0x7ffffL;
+        long immediate = signExtend((immhi << 2) | immlo, 21);
+        long base = mask == 0x90000000 ? instructionAddress & ~0xfffL : instructionAddress;
+        if (mask == 0x90000000) immediate <<= 12;
+        writeReg(insn & 31, addAddress(base, immediate), 64, false);
+        return true;
+    }
+
+    private boolean executeBranchImmediate(int insn, long currentPc) {
+        if ((insn & 0x7c000000) == 0x14000000) {
+            long offset = signExtend(insn & 0x03ffffffL, 26) << 2;
+            if ((insn & 0x80000000) != 0) x[30] = addAddress(currentPc, 4); // BL
+            pc = addAddress(currentPc, offset);
+            return true;
+        }
+
+        if ((insn & 0xff000010) == 0x54000000) { // B.cond
+            int condition = insn & 15;
+            if (conditionPassed(condition)) {
+                long offset = signExtend((insn >>> 5) & 0x7ffffL, 19) << 2;
+                pc = addAddress(currentPc, offset);
+            }
+            return true;
+        }
+
+        if ((insn & 0x7e000000) == 0x34000000) { // CBZ/CBNZ
+            int width = (insn >>> 31) != 0 ? 64 : 32;
+            boolean nonZero = ((insn >>> 24) & 1) != 0;
+            long value = readReg(insn & 31, width, false);
+            boolean shouldBranch = nonZero ? value != 0 : value == 0;
+            if (shouldBranch) {
+                long offset = signExtend((insn >>> 5) & 0x7ffffL, 19) << 2;
+                pc = addAddress(currentPc, offset);
+            }
+            return true;
+        }
+
+        if ((insn & 0x7e000000) == 0x36000000) { // TBZ/TBNZ
+            int bit = (((insn >>> 31) & 1) << 5) | ((insn >>> 19) & 31);
+            int width = bit >= 32 ? 64 : 32;
+            long value = readReg(insn & 31, width, false);
+            boolean bitSet = ((value >>> bit) & 1L) != 0;
+            boolean nonZero = ((insn >>> 24) & 1) != 0;
+            if (bitSet == nonZero) {
+                long offset = signExtend((insn >>> 5) & 0x3fffL, 14) << 2;
+                pc = addAddress(currentPc, offset);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean executeBranchRegister(int insn, long currentPc) {
+        int operation = insn & 0xfffffc1f;
+        if (operation != 0xd61f0000 && operation != 0xd63f0000 && operation != 0xd65f0000)
+            return false;
+        int rn = (insn >>> 5) & 31;
+        long target = readReg(rn, 64, false);
+        if (operation == 0xd63f0000) x[30] = addAddress(currentPc, 4); // BLR
+        if (operation == 0xd65f0000 && target == 0) {
+            halted = true; // zero return address is the interpreter's top-level return sentinel
+        } else {
+            if ((target & 3L) != 0) throw fault("branch target is not 4-byte aligned");
+            pc = target;
+        }
+        return true;
+    }
+
+    private boolean executeConditionalSelect(int insn) {
+        if ((insn & 0x1fe00000) != 0x1a800000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        int rm = (insn >>> 16) & 31;
+        int condition = (insn >>> 12) & 15;
+        int op = (insn >>> 30) & 1;
+        int o2 = (insn >>> 10) & 1;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        long result;
+        if (conditionPassed(condition)) {
+            result = readReg(rn, width, false);
+        } else {
+            long other = readReg(rm, width, false);
+            if (op == 0) result = o2 == 0 ? other : other + 1;
+            else result = o2 == 0 ? ~other : -other;
+        }
+        writeReg(rd, result & widthMask(width), width, false);
+        return true;
+    }
+
+    private boolean executeMultiplyAdd(int insn) {
+        if ((insn & 0x1f000000) != 0x1b000000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        int rm = (insn >>> 16) & 31;
+        int ra = (insn >>> 10) & 31;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        boolean subtract = ((insn >>> 15) & 1) != 0;
+        long product = readReg(rn, width, false) * readReg(rm, width, false);
+        long accumulator = readReg(ra, width, false);
+        long result = subtract ? accumulator - product : accumulator + product;
+        writeReg(rd, result & widthMask(width), width, false);
+        return true;
+    }
+
+    private boolean executeLoadStoreUnsigned(int insn) {
+        if ((insn & 0x3b000000) != 0x39000000) return false;
+        int sizeCode = (insn >>> 30) & 3;
+        int bytes = 1 << sizeCode;
+        int opc = (insn >>> 22) & 3;
+        int rn = (insn >>> 5) & 31;
+        int rt = insn & 31;
+        long offset = ((insn >>> 10) & 0xfffL) * bytes;
+        long base = readReg(rn, 64, true);
+        long address = addAddress(base, offset);
+        if (opc == 0) {
+            memory.write(address, bytes, readReg(rt, bytes == 8 ? 64 : 32, false));
+        } else if (opc == 1) {
+            long value = memory.read(address, bytes);
+            writeReg(rt, value, bytes == 8 ? 64 : 32, false);
+        } else if (opc == 2 || opc == 3) {
+            if (bytes == 8) throw fault("invalid signed 64-bit load encoding");
+            long raw = memory.read(address, bytes);
+            long signed = signExtend(raw, bytes * 8);
+            writeReg(rt, signed, opc == 2 ? 64 : 32, false);
+        } else {
+            throw fault("unsupported load/store operation");
+        }
+        return true;
+    }
+
+    private boolean executeLoadStorePair(int insn) {
+        if ((insn & 0x3a000000) != 0x28000000 || (insn & 0x04000000) != 0)
+            return false; // GPR pair instructions only, not SIMD
+        int opc = (insn >>> 30) & 3;
+        int width;
+        if (opc == 0) width = 32;
+        else if (opc == 2) width = 64;
+        else throw fault("unsupported LDP/STP element width");
+        int bytes = width / 8;
+        boolean load = ((insn >>> 22) & 1) != 0;
+        int mode = (insn >>> 23) & 3;
+        if (mode == 0) throw fault("non-temporal pair mode is not implemented");
+        long immediate = signExtend((insn >>> 15) & 0x7f, 7) * bytes;
+        int rt2 = (insn >>> 10) & 31;
+        int rn = (insn >>> 5) & 31;
+        int rt = insn & 31;
+        long base = readReg(rn, 64, true);
+        long address = mode == 1 ? base : addAddress(base, immediate); // post-index uses old base
+        if (load) {
+            writeReg(rt, memory.read(address, bytes), width, false);
+            writeReg(rt2, memory.read(addAddress(address, bytes), bytes), width, false);
+        } else {
+            memory.write(address, bytes, readReg(rt, width, false));
+            memory.write(addAddress(address, bytes), bytes, readReg(rt2, width, false));
+        }
+        if (mode == 1 || mode == 3) {
+            long updated = addAddress(base, immediate);
+            writeReg(rn, updated, 64, true);
+        }
+        return true;
+    }
+
+    private boolean executeSvc(int insn) {
+        if ((insn & 0xffe0001f) != 0xd4000001) return false;
+        int immediate = (insn >>> 5) & 0xffff;
+        if (hostCalls == null) throw fault("SVC requires a registered Darwin/host-call bridge");
+        x[0] = hostCalls.handleSvc(this, immediate);
+        return true;
+    }
+
+    private long readReg(int index, int width, boolean spAllowed) {
+        if (index == 31) return spAllowed ? sp & widthMask(width) : 0;
+        return x[index] & widthMask(width);
+    }
+
+    private void writeReg(int index, long value, int width, boolean spAllowed) {
+        value &= widthMask(width);
+        if (index == 31) {
+            if (spAllowed) sp = value;
+            return; // XZR/WZR discards writes
+        }
+        x[index] = value;
+    }
+
+    private void setAddSubFlags(long left, long right, long result, int width, boolean subtract) {
+        long mask = widthMask(width);
+        long sign = signBit(width);
+        left &= mask;
+        right &= mask;
+        result &= mask;
+        n = (result & sign) != 0;
+        z = result == 0;
+        if (subtract) {
+            c = Long.compareUnsigned(left, right) >= 0;
+            v = ((left ^ right) & (left ^ result) & sign) != 0;
+        } else {
+            c = Long.compareUnsigned(result, left) < 0;
+            v = ((~(left ^ right)) & (left ^ result) & sign) != 0;
+        }
+    }
+
+    private boolean conditionPassed(int condition) {
+        switch (condition & 15) {
+            case 0: return z;                  // EQ
+            case 1: return !z;                 // NE
+            case 2: return c;                  // CS/HS
+            case 3: return !c;                 // CC/LO
+            case 4: return n;                  // MI
+            case 5: return !n;                 // PL
+            case 6: return v;                  // VS
+            case 7: return !v;                 // VC
+            case 8: return c && !z;             // HI
+            case 9: return !c || z;             // LS
+            case 10: return n == v;             // GE
+            case 11: return n != v;             // LT
+            case 12: return !z && n == v;       // GT
+            case 13: return z || n != v;        // LE
+            case 14: return true;               // AL
+            default: return true;               // NV behaves as AL for A64
+        }
+    }
+
+    private static long shiftValue(long value, int amount, int type, int width) {
+        long mask = widthMask(width);
+        value &= mask;
+        if (amount == 0) return value;
+        switch (type) {
+            case 0: return (value << amount) & mask; // LSL
+            case 1: return value >>> amount;         // LSR
+            case 2: return signExtend(value, width) >> amount; // ASR
+            case 3:
+                int rotate = amount % width;
+                return ((value >>> rotate) | (value << (width - rotate))) & mask;
+            default: throw new IllegalArgumentException("invalid shift type");
+        }
+    }
+
+    private static long widthMask(int width) {
+        return width == 32 ? 0xffffffffL : -1L;
+    }
+
+    private static long signBit(int width) {
+        return width == 32 ? 0x80000000L : Long.MIN_VALUE;
+    }
+
+    private static long signExtend(long value, int bits) {
+        int shift = 64 - bits;
+        return (value << shift) >> shift;
+    }
+
+    private static long addAddress(long left, long right) {
+        try {
+            return Math.addExact(left, right);
+        } catch (ArithmeticException ex) {
+            throw new IllegalStateException("AArch64 address arithmetic overflow", ex);
+        }
+    }
+
+    private IllegalStateException fault(String message) {
+        return new IllegalStateException(message + " at PC=0x" + Long.toHexString(pc - 4));
+    }
+
+    private static void checkRegister(int index) {
+        if (index < 0 || index >= 31) throw new IllegalArgumentException("register index must be x0-x30");
+    }
+
+    private static final class ImageMemory implements Memory {
+        private final DyldRuntime.LoadedImage image;
+        private final long stackBase;
+        private final byte[] stack;
+
+        ImageMemory(DyldRuntime.LoadedImage image, long stackBase, int stackSize) {
+            this.image = image;
+            this.stackBase = stackBase;
+            this.stack = new byte[stackSize];
+        }
+
+        long stackTop() { return stackBase + stack.length - 16; }
+
+        @Override public long read(long address, int width) {
+            checkWidth(width);
+            long value = 0;
+            for (int i = 0; i < width; i++) value |= (long) readByte(address + i) << (8 * i);
+            return value;
+        }
+
+        @Override public void write(long address, int width, long value) {
+            checkWidth(width);
+            Area area = area(address, width);
+            if (area.segment != null && (area.segment.initProt & 2) == 0)
+                throw new IllegalStateException("write to non-writable Mach-O segment " + area.segment.name);
+            for (int i = 0; i < width; i++) writeByte(area, i, (byte) (value >>> (8 * i)));
+        }
+
+        @Override public int fetch32(long address) {
+            Area area = area(address, 4);
+            if (area.segment != null && (area.segment.initProt & 4) == 0)
+                throw new IllegalStateException("instruction fetch from non-executable segment " + area.segment.name);
+            return (int) read(address, 4);
+        }
+
+        private int readByte(long address) {
+            Area area = area(address, 1);
+            if (area.segment != null && (area.segment.initProt & 1) == 0)
+                throw new IllegalStateException("read from unreadable Mach-O segment " + area.segment.name);
+            return area.bytes[area.offset] & 255;
+        }
+
+        private void writeByte(Area area, int index, byte value) {
+            area.bytes[area.offset + index] = value;
+        }
+
+        private Area area(long address, int width) {
+            if (address >= stackBase && address <= stackBase + stack.length
+                    && width <= stackBase + stack.length - address) {
+                return new Area(stack, (int) (address - stackBase), null);
+            }
+            for (DyldRuntime.Segment segment : image.segments) {
+                if (segment.bytes == null) continue;
+                long offset = address - segment.mappedAddress;
+                if (offset >= 0 && offset <= segment.bytes.length && width <= segment.bytes.length - offset)
+                    return new Area(segment.bytes, (int) offset, segment);
+            }
+            throw new IllegalStateException("memory access outside mapped image/stack: 0x"
+                    + Long.toHexString(address));
+        }
+
+        private static void checkWidth(int width) {
+            if (width != 1 && width != 2 && width != 4 && width != 8)
+                throw new IllegalArgumentException("memory width must be 1, 2, 4 or 8 bytes");
+        }
+
+        private static final class Area {
+            final byte[] bytes;
+            final int offset;
+            final DyldRuntime.Segment segment;
+            Area(byte[] bytes, int offset, DyldRuntime.Segment segment) {
+                this.bytes = bytes;
+                this.offset = offset;
+                this.segment = segment;
+            }
+        }
+    }
+}

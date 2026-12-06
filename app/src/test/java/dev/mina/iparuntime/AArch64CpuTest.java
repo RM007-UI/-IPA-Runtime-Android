@@ -1,0 +1,147 @@
+package dev.mina.iparuntime;
+
+import org.junit.Test;
+import java.util.Arrays;
+import static org.junit.Assert.*;
+
+public class AArch64CpuTest {
+    @Test public void executesMoveAddStoreLoadAndReturn() {
+        byte[] code = words(
+                0xd2800140, // movz x0, #10
+                0xd2800281, // movz x1, #20
+                0x8b010002, // add x2, x0, x1
+                0xd2800403, // movz x3, #32
+                0xf9000062, // str x2, [x3]
+                0xf9400064, // ldr x4, [x3]
+                0xd65f03c0  // ret x30 (top-level sentinel)
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        AArch64Cpu.RunResult result = cpu.run(0x1000, 30);
+        assertTrue(result.halted);
+        assertEquals(30, cpu.register(2));
+        assertEquals(30, cpu.register(4));
+        assertEquals(30, memory.read(0x1020, 8));
+        assertEquals(7, result.instructions);
+    }
+
+    @Test public void executesConditionalLoopAndUpdatesFlags() {
+        byte[] code = words(
+                0xd2800060, // movz x0, #3
+                0xf1000400, // subs x0, x0, #1
+                0xb5ffffe0, // cbnz x0, .-4
+                0xd2800541, // movz x1, #42
+                0xd65f03c0  // ret
+        );
+        TestMemory memory = new TestMemory(0x2000, 0x1000);
+        memory.put(0x2000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x2000, 20);
+        assertEquals(0, cpu.register(0));
+        assertEquals(42, cpu.register(1));
+        assertTrue(cpu.zeroFlag());
+        assertEquals(8, cpu.instructionCount());
+    }
+
+    @Test public void executesBlAndReturnsThroughX30() {
+        byte[] code = words(
+                0x94000004, // bl 0x1010
+                0xd2800c60, // movz x0, #99
+                0xd65f03c0, // ret
+                0xd503201f, // nop
+                0xd2800540, // movz x0, #42
+                0xd65f03c0  // ret to caller
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x1000, 20);
+        assertEquals(42, cpu.register(0));
+        assertEquals(0x1004, cpu.register(30));
+    }
+
+    @Test public void decodesMoveWideAnd32BitZeroExtension() {
+        byte[] code = words(
+                0xd2a24680, // movz x0, #0x1234, lsl #16
+                0xf2cacf00, // movk x0, #0x5678, lsl #32
+                0x52800021, // movz w1, #1
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x3000, 0x1000);
+        memory.put(0x3000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x3000, 20);
+        assertEquals(0x567812340000L, cpu.register(0));
+        assertEquals(1, cpu.register(1));
+    }
+
+    @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
+        TestMemory memory = new TestMemory(0x4000, 0x1000);
+        memory.put(0x4000, words(0xffffffff));
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        try {
+            cpu.run(0x4000, 2);
+            fail("unsupported instruction should trap");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("unsupported AArch64 opcode"));
+        }
+    }
+
+    @Test public void enforcesImageExecuteAndWritePermissions() {
+        DyldRuntime.Segment text = new DyldRuntime.Segment("__TEXT", 0x1000, 0x1000, 0, 0x1000, 5, 5);
+        text.mappedAddress = 0x1000;
+        text.bytes = words(0xd65f03c0);
+        DyldRuntime.Segment data = new DyldRuntime.Segment("__DATA_CONST", 0x2000, 0x1000, 0, 0x1000, 1, 1);
+        data.mappedAddress = 0x2000;
+        data.bytes = new byte[0x1000];
+        DyldRuntime.LoadedImage image = new DyldRuntime.LoadedImage(
+                Arrays.asList(text, data), java.util.Collections.<DyldRuntime.Section>emptyList(),
+                java.util.Collections.<String>emptyList(), null, 0x1000, 0, false);
+        AArch64Cpu cpu = AArch64Cpu.forImage(image, null);
+        try {
+            cpu.memory.write(0x2000, 8, 1);
+            fail("read-only segment should reject writes");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("non-writable"));
+        }
+        try {
+            cpu.memory.fetch32(0x2000);
+            fail("non-executable segment should reject instruction fetch");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("non-executable"));
+        }
+    }
+
+    private static byte[] words(int... values) {
+        byte[] bytes = new byte[values.length * 4];
+        for (int i = 0; i < values.length; i++) {
+            for (int j = 0; j < 4; j++) bytes[i * 4 + j] = (byte) (values[i] >>> (8 * j));
+        }
+        return bytes;
+    }
+
+    private static final class TestMemory implements AArch64Cpu.Memory {
+        private final long base;
+        private final byte[] bytes;
+        TestMemory(long base, int size) { this.base = base; bytes = new byte[size]; }
+        void put(long address, byte[] input) {
+            System.arraycopy(input, 0, bytes, (int) (address - base), input.length);
+        }
+        @Override public long read(long address, int width) {
+            long off = address - base;
+            if (off < 0 || off > bytes.length || width > bytes.length - off)
+                throw new IllegalStateException("memory read out of range");
+            long value = 0;
+            for (int i=0;i<width;i++) value |= (bytes[(int)off+i]&255L) << (8*i);
+            return value;
+        }
+        @Override public void write(long address, int width, long value) {
+            long off = address - base;
+            if (off < 0 || off > bytes.length || width > bytes.length - off)
+                throw new IllegalStateException("memory write out of range");
+            for (int i=0;i<width;i++) bytes[(int)off+i]=(byte)(value >>> (8*i));
+        }
+        @Override public int fetch32(long address) { return (int)read(address,4); }
+    }
+}
