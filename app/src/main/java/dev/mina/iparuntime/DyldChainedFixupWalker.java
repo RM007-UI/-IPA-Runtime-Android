@@ -49,6 +49,7 @@ final class DyldChainedFixupWalker {
 
         long pointers = 0, binds = 0, rebases = 0, nonPointers = 0, chains = 0;
         int unsupported = 0;
+        long pagesWalked = 0;
         List<String> samples = new ArrayList<>();
 
         for (int segIndex=0; segIndex<(int)segCount; segIndex++) {
