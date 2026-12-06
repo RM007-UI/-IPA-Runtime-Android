@@ -80,6 +80,8 @@ final class DyldChainedFixupWalker {
             }
             int pointerWidth = (pointerFormat == 3) ? 4 : 8;
             for (int pageIndex=0; pageIndex<pageCount; pageIndex++) {
+                if (++pagesWalked > 100000L)
+                    throw new IllegalArgumentException("page-chain table exceeds safety limit");
                 int pageStart = u16(blob, (int)info + 22 + pageIndex*2);
                 if (pageStart == 0xffff) continue;
                 long pageBase = (long)pageIndex * pageSize;
@@ -192,8 +194,9 @@ final class DyldChainedFixupWalker {
                 String name=cString(image,(int)p+8,(int)p+24);
                 long vmAddr=u64(image,(int)p+24,little), vmSize=u64(image,(int)p+32,little);
                 long fileOff=u64(image,(int)p+40,little), fileSize=u64(image,(int)p+48,little);
-                if(vmAddr<0 || vmSize<0 || fileOff<0 || fileSize<0 || fileSize>vmSize)
-                    throw new IllegalArgumentException("invalid segment ranges");
+                if(vmAddr<0 || vmSize<0 || fileOff<0 || fileSize<0 || fileSize>vmSize
+                        || fileOff > limit-base || fileSize > limit-base-fileOff)
+                    throw new IllegalArgumentException("invalid segment ranges or file bounds");
                 result.add(new Segment(name,vmAddr,vmSize,fileOff,fileSize));
             }
             p+=size;
