@@ -33,8 +33,8 @@ public class DyldImportTableTest {
 
     @Test public void parsesSpecialNegativeLibraryOrdinal() {
         byte[] symbol="_foo".getBytes(StandardCharsets.UTF_8);
-        ByteBuffer b=ByteBuffer.allocate(40+symbol.length+1).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(0).putInt(28).putInt(28).putInt(40).putInt(1).putInt(3).putInt(0);
+        ByteBuffer b=ByteBuffer.allocate(44+symbol.length+1).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(0).putInt(28).putInt(28).putInt(44).putInt(1).putInt(3).putInt(0);
         b.putLong(0xfff1L | (0L << 16)); // signed special library ordinal -15
         b.putLong(7L);                  // addend
         b.put(symbol).put((byte)0);
