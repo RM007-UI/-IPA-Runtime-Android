@@ -2,7 +2,7 @@
 
 Independent Android research project for inspecting iOS IPA bundles and developing the foundations of an Android-side compatibility runtime.
 
-## Current status — alpha 0.7 (read-only ARM64 chained-pointer walk)
+## Current status — alpha 0.8 (read-only chained-pointer walk)
 
 **This is not yet an iOS emulator and does not execute IPA applications.** The APK inspects app bundles, validates selected ARM64 Mach-O metadata, and performs a bounded, read-only walk of supported chained-pointer pages. It does not map executable memory or apply relocations.
 
@@ -15,7 +15,7 @@ Independent Android research project for inspecting iOS IPA bundles and developi
 - Platform, minimum iOS version, SDK version, UUID and dyld metadata.
 - Chained-fixups data-range discovery in thin and FAT ARM64 Mach-O files.
 - Chained-fixups header, starts-in-image, starts-in-segment, page-start and import-table validation.
-- Bitfield decoding for common chained pointer formats, including ARM64E/userland, PTR_64, PTR_64_OFFSET and PTR_32.
+- Bitfield decoding for common chained pointer formats, including ARM64E/userland, PTR_64, PTR_64_OFFSET, PTR_32, PTR_32_CACHE and PTR_32_FIRMWARE.
 - Bounded read-only chain walking for the first embedded ARM64 Mach-O executable up to 64 MiB:
   - scans page starts and multi-start chain entries
   - validates pointer-word, page and file bounds
@@ -27,7 +27,7 @@ Independent Android research project for inspecting iOS IPA bundles and developi
   - validate segment file/virtual ranges and page offsets
   - detect overlapping virtual segments and invalid entry-point placement
   - report segment read/write/execute permissions
-- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks, pointer formats and page-chain walking.
+- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks, pointer formats (including 32-bit cache/firmware) and page-chain walking.
 - GitHub Actions builds and uploads a debug APK.
 
 ### Not implemented yet
