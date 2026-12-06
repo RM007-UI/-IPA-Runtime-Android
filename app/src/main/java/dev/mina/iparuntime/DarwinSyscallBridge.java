@@ -27,6 +27,7 @@ final class DarwinSyscallBridge implements AArch64Cpu.HostCalls {
     static final int EFAULT = 14;
     static final int EINVAL = 22;
     static final int EIO = 5;
+    static final int ENOMEM = 12;
     static final int ENOSYS = 78;
 
     private static final int MAX_WRITE_BYTES = 64 * 1024;
