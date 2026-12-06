@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
                 if (name.startsWith("Payload/") && binaries.size() < 50) {
                     try (InputStream bin = zip.getInputStream(e)) {
                         byte[] head = new byte[256 * 1024];
-                        int got = bin.read(head);
+                        int got = readPrefix(bin, head);
                         if (got > 0) {
                             byte[] exact = new byte[got];
                             System.arraycopy(head, 0, exact, 0, got);
@@ -185,6 +185,16 @@ public class MainActivity extends Activity {
         } catch (Exception ex) {
             return "\\nChained fixups: could not read data (" + ex.getMessage() + ")";
         }
+    }
+
+    private static int readPrefix(InputStream in, byte[] buffer) throws Exception {
+        int offset = 0;
+        while (offset < buffer.length) {
+            int n = in.read(buffer, offset, buffer.length - offset);
+            if (n < 0) break;
+            if (n > 0) offset += n;
+        }
+        return offset;
     }
 
     private static void skipFully(InputStream in, long count) throws Exception {
