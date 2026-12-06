@@ -105,8 +105,23 @@ final class MachOInspector {
             out.append("\n  • ").append(cpuName(cpu)).append(" @ ").append(offset)
                     .append(" (").append(size).append(" bytes)");
             if (offset >= 0 && size >= 4 && offset + size <= b.length) {
-                String inner = describeThin(b, (int)offset, (int)(offset + size), bigEndian);
-                if (inner != null) out.append("\n    ").append(inner.replace("\n", "\n    "));
+                int slice = (int) offset;
+                if (offset + 4 > b.length) {
+                    out.append(" — slice header unavailable");
+                } else {
+                    int magicLe = u32le(b, slice);
+                    int magicBe = u32be(b, slice);
+                    boolean sliceLittle;
+                    if (magicLe == 0xfeedfacf || magicLe == 0xfeedface) sliceLittle = true;
+                    else if (magicBe == 0xfeedfacf || magicBe == 0xfeedface) sliceLittle = false;
+                    else {
+                        out.append(" — unrecognized slice magic");
+                        p = p; // keep parser state unchanged
+                        continue;
+                    }
+                    String inner = describeThin(b, slice, (int)(offset + size), sliceLittle);
+                    if (inner != null) out.append("\n    ").append(inner.replace("\n", "\n    "));
+                }
             } else {
                 out.append(" — slice data not in inspected prefix");
             }
@@ -115,7 +130,7 @@ final class MachOInspector {
     }
 
     private static boolean isDylibCommand(long c) {
-        return c == 0x0cL || c == 0x0dL || c == 0x18L || c == 0x80000018L
+        return c == 0x0cL || c == 0x18L || c == 0x80000018L
                 || c == 0x1fL || c == 0x8000001fL || c == 0x23L || c == 0x80000023L;
     }
     private static String cString(byte[] b, int start, int end) {
