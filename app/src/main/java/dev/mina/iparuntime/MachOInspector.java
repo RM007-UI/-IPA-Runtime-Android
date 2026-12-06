@@ -19,8 +19,9 @@ final class MachOInspector {
             return describeThin(b, 0, b.length, false);
         if (magicBe == 0xcafebabe || magicBe == 0xcafebabf
                 || magicLe == 0xcafebabe || magicLe == 0xcafebabf)
+            boolean fatLittleEndian = !(magicBe == 0xcafebabe || magicBe == 0xcafebabf);
             return describeFat(b, magicBe == 0xcafebabf || magicLe == 0xcafebabf,
-                    magicBe == 0xcafebabe || magicBe == 0xcafebabf);
+                    fatLittleEndian);
         return null;
     }
 
@@ -90,18 +91,18 @@ final class MachOInspector {
         return out.toString();
     }
 
-    private static String describeFat(byte[] b, boolean fat64, boolean bigEndian) {
+    private static String describeFat(byte[] b, boolean fat64, boolean littleEndian) {
         if (b.length < 8) return "Universal/FAT header truncated";
-        long count = u32(b, 4, bigEndian);
+        long count = u32(b, 4, littleEndian);
         int stride = fat64 ? 32 : 20;
         if (count < 1 || count > 64 || 8L + count * stride > b.length)
             return "Universal/FAT Mach-O | invalid or truncated slice table (" + count + ")";
         StringBuilder out = new StringBuilder("Universal/FAT Mach-O | slices: ").append(count);
         for (int i = 0; i < (int)count; i++) {
             int p = 8 + i * stride;
-            int cpu = read32(b, p, bigEndian);
-            long offset = fat64 ? u64(b, p + 8, bigEndian) : u32(b, p + 8, bigEndian);
-            long size = fat64 ? u64(b, p + 16, bigEndian) : u32(b, p + 12, bigEndian);
+            int cpu = read32(b, p, littleEndian);
+            long offset = fat64 ? u64(b, p + 8, littleEndian) : u32(b, p + 8, littleEndian);
+            long size = fat64 ? u64(b, p + 16, littleEndian) : u32(b, p + 12, littleEndian);
             out.append("\n  • ").append(cpuName(cpu)).append(" @ ").append(offset)
                     .append(" (").append(size).append(" bytes)");
             if (offset >= 0 && size >= 4 && offset + size <= b.length) {
