@@ -188,6 +188,40 @@ public class AArch64CpuTest {
         assertTrue(cpu.carryFlag());
     }
 
+    @Test public void addsSixteenByteVectorLanes() {
+        byte[] code = words(
+                0x4e228420, // add v0.16b, v1.16b, v2.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xa000, 0x1000);
+        memory.put(0xa000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
+        cpu.setVectorRegister(2, 0x0101010101010101L, 0x0101010101010101L);
+        cpu.run(0xa000, 10);
+        assertEquals(0x0908070605040302L, cpu.vectorLow(0));
+        assertEquals(0x11100f0e0d0c0b0aL, cpu.vectorHigh(0));
+    }
+
+    @Test public void loadsAndStoresQRegister() {
+        byte[] code = words(
+                0x3dc00001, // ldr q1, [x0]
+                0x3d800401, // str q1, [x0, #16]
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu.Vector128 data = new AArch64Cpu.Vector128(
+                0x0123456789abcdefL, 0xfedcba9876543210L);
+        memory.write128(0x1100, data);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setRegister(0, 0x1100);
+        cpu.run(0x1000, 10);
+        AArch64Cpu.Vector128 stored = memory.read128(0x1110);
+        assertEquals(data.low, stored.low);
+        assertEquals(data.high, stored.high);
+    }
+
     @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
         TestMemory memory = new TestMemory(0x4000, 0x1000);
         memory.put(0x4000, words(0xffffffff));
@@ -253,6 +287,13 @@ public class AArch64CpuTest {
             if (off < 0 || off > bytes.length || width > bytes.length - off)
                 throw new IllegalStateException("memory write out of range");
             for (int i=0;i<width;i++) bytes[(int)off+i]=(byte)(value >>> (8*i));
+        }
+        @Override public AArch64Cpu.Vector128 read128(long address) {
+            return new AArch64Cpu.Vector128(read(address, 8), read(address + 8, 8));
+        }
+        @Override public void write128(long address, AArch64Cpu.Vector128 value) {
+            write(address, 8, value.low);
+            write(address + 8, 8, value.high);
         }
         @Override public int fetch32(long address) { return (int)read(address,4); }
     }
