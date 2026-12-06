@@ -71,10 +71,12 @@ final class DyldChainedFixupsReader {
                         throw new IllegalArgumentException("multi-start overflow index out of bounds");
                 }
             }
+            boolean decoderSupported = DyldChainedPointerDecoder.decode(pointerFormat, 0).supported;
             segmentReports.add("segment " + i + ": " + pointerFormatName(pointerFormat)
                     + ", pageSize=" + pageSize + ", pages=" + pageCount
                     + ", multi-start pages=" + multi + ", segmentOffset=0x" + Long.toHexString(segmentOffset)
-                    + ", maxValidPointer=0x" + Long.toHexString(maxValidPointer));
+                    + ", maxValidPointer=0x" + Long.toHexString(maxValidPointer)
+                    + ", word decoder=" + (decoderSupported ? "available" : "not implemented"));
         }
         out.append("\nSegment fixup tables: ").append(segmentReports.size());
         for (String line : segmentReports) out.append("\n  • ").append(line);
