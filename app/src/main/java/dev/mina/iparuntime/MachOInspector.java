@@ -1,49 +1,142 @@
 package dev.mina.iparuntime;
 
-/** Minimal, bounds-checked Mach-O header recognizer for IPA diagnostics. */
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Bounds-checked Mach-O and FAT header/load-command inspector. Never maps or executes code. */
 final class MachOInspector {
     private MachOInspector() {}
 
     static String describe(byte[] b) {
-        if (b == null || b.length < 28) return null;
-        int m = u32le(b, 0);
-        if (m == 0xfeedfacf || m == 0xfeedface) {
-            boolean is64 = m == 0xfeedfacf;
-            if (b.length < (is64 ? 32 : 28)) return "Mach-O (header truncated)";
-            int cpu = u32le(b, 4);
-            int subtype = u32le(b, 8);
-            int fileType = u32le(b, 12);
-            int commands = u32le(b, 16);
-            return "Mach-O " + (is64 ? "64-bit" : "32-bit")
-                    + " | " + cpuName(cpu)
-                    + " | subtype " + subtype
-                    + " | " + fileTypeName(fileType)
-                    + " | load commands " + commands;
-        }
-        int be = u32be(b, 0);
-        if (be == 0xcafebabe || be == 0xcafebabf) {
-            boolean is64 = be == 0xcafebabf;
-            if (b.length < 8) return "Universal/FAT Mach-O (header truncated)";
-            long count = u32be(b, 4) & 0xffffffffL;
-            int stride = is64 ? 32 : 20;
-            if (count > 64 || 8L + count * stride > b.length)
-                return "Universal/FAT Mach-O | " + count + " slices (table not fully present)";
-            StringBuilder out = new StringBuilder("Universal/FAT Mach-O | slices: ");
-            for (int i = 0; i < (int) count; i++) {
-                int off = 8 + i * stride;
-                if (i > 0) out.append(", ");
-                out.append(cpuName(u32be(b, off)));
-            }
-            return out.toString();
-        }
+        if (b == null || b.length < 4) return null;
+        int magicLe = u32le(b, 0);
+        int magicBe = u32be(b, 0);
+        if (magicLe == 0xfeedfacf || magicLe == 0xfeedface)
+            return describeThin(b, 0, b.length, true);
+        if (magicBe == 0xfeedfacf || magicBe == 0xfeedface)
+            return describeThin(b, 0, b.length, false);
+        if (magicBe == 0xcafebabe || magicBe == 0xcafebabf
+                || magicLe == 0xbebafeca || magicLe == 0xbfbafeca)
+            return describeFat(b, magicBe == 0xcafebabf || magicLe == 0xbfbafeca,
+                    magicBe == 0xcafebabe || magicBe == 0xcafebabf);
         return null;
     }
 
-    private static int u32le(byte[] b, int p) {
-        return (b[p] & 255) | ((b[p+1] & 255) << 8) | ((b[p+2] & 255) << 16) | ((b[p+3] & 255) << 24);
+    private static String describeThin(byte[] b, int base, int limit, boolean little) {
+        if (limit - base < 28) return "Mach-O header truncated";
+        int magic = read32(b, base, little);
+        boolean is64 = magic == 0xfeedfacf;
+        int headerSize = is64 ? 32 : 28;
+        if (limit - base < headerSize) return "Mach-O header truncated";
+        int cpu = read32(b, base + 4, little);
+        int subtype = read32(b, base + 8, little);
+        int fileType = read32(b, base + 12, little);
+        long ncmds = u32(b, base + 16, little);
+        long sizeofcmds = u32(b, base + 20, little);
+        StringBuilder out = new StringBuilder();
+        out.append("Mach-O ").append(is64 ? "64-bit" : "32-bit")
+                .append(" | ").append(cpuName(cpu))
+                .append(" | subtype ").append(subtype)
+                .append(" | ").append(fileTypeName(fileType))
+                .append(" | commands ").append(ncmds);
+        long commandStart = (long) base + headerSize;
+        long commandEnd = commandStart + sizeofcmds;
+        if (ncmds > 65536 || commandEnd > limit || commandEnd < commandStart) {
+            out.append("\nLoad commands: truncated or invalid (need ").append(sizeofcmds)
+                    .append(" bytes; available ").append(Math.max(0, limit - commandStart)).append(")");
+            return out.toString();
+        }
+        List<String> dylibs = new ArrayList<>();
+        List<String> rpaths = new ArrayList<>();
+        String platform = null;
+        long p = commandStart;
+        for (int i = 0; i < (int)ncmds; i++) {
+            if (p + 8 > commandEnd) { out.append("\nMalformed load command header"); break; }
+            long cmd = u32(b, (int)p, little);
+            long cmdsize = u32(b, (int)p + 4, little);
+            if (cmdsize < 8 || p + cmdsize > commandEnd) {
+                out.append("\nMalformed load command size"); break;
+            }
+            if (isDylibCommand(cmd)) {
+                long nameOff = u32(b, (int)p + 8, little);
+                if (nameOff >= 8 && nameOff < cmdsize) {
+                    String name = cString(b, (int)(p + nameOff), (int)(p + cmdsize));
+                    if (!name.isEmpty() && dylibs.size() < 100) dylibs.add(name);
+                }
+            } else if (cmd == 0x8000001cL) {
+                long nameOff = u32(b, (int)p + 8, little);
+                if (nameOff >= 8 && nameOff < cmdsize) {
+                    String name = cString(b, (int)(p + nameOff), (int)(p + cmdsize));
+                    if (!name.isEmpty() && rpaths.size() < 40) rpaths.add(name);
+                }
+            } else if (cmd == 0x32L && cmdsize >= 24) {
+                platform = platformName(read32(b, (int)p + 8, little));
+            } else if (cmd == 0x25L && cmdsize >= 16) {
+                platform = "iOS (legacy min-version command)";
+            }
+            p += cmdsize;
+        }
+        if (platform != null) out.append("\nPlatform: ").append(platform);
+        if (!dylibs.isEmpty()) {
+            out.append("\nLinked libraries (").append(dylibs.size()).append("):");
+            for (String d : dylibs) out.append("\n  • ").append(d);
+        }
+        if (!rpaths.isEmpty()) {
+            out.append("\nRun paths:");
+            for (String r : rpaths) out.append("\n  • ").append(r);
+        }
+        return out.toString();
     }
-    private static int u32be(byte[] b, int p) {
-        return ((b[p] & 255) << 24) | ((b[p+1] & 255) << 16) | ((b[p+2] & 255) << 8) | (b[p+3] & 255);
+
+    private static String describeFat(byte[] b, boolean fat64, boolean bigEndian) {
+        if (b.length < 8) return "Universal/FAT header truncated";
+        long count = u32(b, 4, bigEndian);
+        int stride = fat64 ? 32 : 20;
+        if (count < 1 || count > 64 || 8L + count * stride > b.length)
+            return "Universal/FAT Mach-O | invalid or truncated slice table (" + count + ")";
+        StringBuilder out = new StringBuilder("Universal/FAT Mach-O | slices: ").append(count);
+        for (int i = 0; i < (int)count; i++) {
+            int p = 8 + i * stride;
+            int cpu = read32(b, p, bigEndian);
+            long offset = fat64 ? u64(b, p + 8, bigEndian) : u32(b, p + 8, bigEndian);
+            long size = fat64 ? u64(b, p + 16, bigEndian) : u32(b, p + 12, bigEndian);
+            out.append("\n  • ").append(cpuName(cpu)).append(" @ ").append(offset)
+                    .append(" (").append(size).append(" bytes)");
+            if (offset >= 0 && size >= 4 && offset + size <= b.length) {
+                String inner = describeThin(b, (int)offset, (int)(offset + size), bigEndian);
+                if (inner != null) out.append("\n    ").append(inner.replace("\n", "\n    "));
+            } else {
+                out.append(" — slice data not in inspected prefix");
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean isDylibCommand(long c) {
+        return c == 0x0cL || c == 0x0dL || c == 0x18L || c == 0x80000018L
+                || c == 0x1fL || c == 0x8000001fL || c == 0x23L || c == 0x80000023L;
+    }
+    private static String cString(byte[] b, int start, int end) {
+        int p = start;
+        while (p < end && b[p] != 0) p++;
+        return new String(b, start, p - start, StandardCharsets.UTF_8);
+    }
+    private static int read32(byte[] b, int p, boolean le) {
+        return (int)u32(b, p, le);
+    }
+    private static long u32(byte[] b, int p, boolean le) {
+        if (p < 0 || p + 4 > b.length) throw new IllegalArgumentException("Mach-O read out of bounds");
+        if (le) return (b[p]&255L) | ((b[p+1]&255L)<<8) | ((b[p+2]&255L)<<16) | ((b[p+3]&255L)<<24);
+        return ((b[p]&255L)<<24) | ((b[p+1]&255L)<<16) | ((b[p+2]&255L)<<8) | (b[p+3]&255L);
+    }
+    private static long u64(byte[] b, int p, boolean le) {
+        if (p < 0 || p + 8 > b.length) return -1;
+        long v=0;
+        if (le) for(int i=7;i>=0;i--) v=(v<<8)|(b[p+i]&255L);
+        else for(int i=0;i<8;i++) v=(v<<8)|(b[p+i]&255L);
+        return v;
     }
     private static String cpuName(int cpu) {
         switch (cpu) {
@@ -51,16 +144,23 @@ final class MachOInspector {
             case 12: return "ARM";
             case 0x01000007: return "x86_64";
             case 7: return "x86";
-            default: return String.format(java.util.Locale.ROOT, "CPU 0x%08X", cpu);
+            default: return String.format(Locale.ROOT, "CPU 0x%08X", cpu);
         }
     }
     private static String fileTypeName(int type) {
         switch (type) {
-            case 1: return "object";
-            case 2: return "executable";
-            case 6: return "dylib";
-            case 8: return "bundle";
+            case 1: return "object"; case 2: return "executable";
+            case 6: return "dylib"; case 8: return "bundle";
             default: return "filetype " + type;
+        }
+    }
+    private static String platformName(int p) {
+        switch (p) {
+            case 1: return "macOS"; case 2: return "iOS"; case 3: return "tvOS";
+            case 4: return "watchOS"; case 6: return "Mac Catalyst";
+            case 7: return "iOS Simulator"; case 8: return "tvOS Simulator";
+            case 9: return "watchOS Simulator"; case 11: return "visionOS";
+            default: return "platform " + p;
         }
     }
 }
