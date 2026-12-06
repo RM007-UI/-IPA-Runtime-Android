@@ -89,7 +89,9 @@ final class DyldRuntime {
                 int initProt = (int) u32(file, (int) p + 60, true);
                 long sectionCount = u32(file, (int) p + 64, true);
                 if (vmAddress < 0 || vmSize < 0 || fileOffset < 0 || fileSize < 0
-                        || fileSize > vmSize || fileOffset > sliceSize || fileSize > sliceSize - fileOffset)
+                        || vmAddress > Long.MAX_VALUE - vmSize
+                        || fileOffset > sliceSize || fileSize > sliceSize - fileOffset
+                        || fileSize > vmSize)
                     throw new IllegalArgumentException("invalid file/virtual range in segment " + segName);
                 if (sectionCount > 65536 || 72L + sectionCount * 80L > cmdSize)
                     throw new IllegalArgumentException("section table exceeds segment command");
@@ -182,10 +184,14 @@ final class DyldRuntime {
         LoadedImage result = new LoadedImage(segments, sections, dependencies, installName,
                 preferredBase, slide, hasLegacyDyldInfo);
         if (entryOffset >= 0) {
-            Segment text = null;
-            for (Segment s : segments) if ("__TEXT".equals(s.name)) { text = s; break; }
-            if (text != null && entryOffset < text.vmSize)
-                result.entryPoint = text.vmAddress + slide + entryOffset;
+            for (Segment segment : segments) {
+                if (segment.bytes == null || entryOffset < segment.fileOffset
+                        || entryOffset >= segment.fileOffset + segment.fileSize) continue;
+                result.entryPoint = segment.mappedAddress + (entryOffset - segment.fileOffset);
+                break;
+            }
+            if (result.entryPoint == 0)
+                result.warnings.add("LC_MAIN entryoff does not resolve into a mapped file-backed segment.");
         }
 
         if (exportsOffset >= 0 && exportsSize > 0) {
@@ -245,11 +251,13 @@ final class DyldRuntime {
             if (segmentOffset != segment.vmAddress - image.preferredBase)
                 throw new IllegalArgumentException("segment_offset mismatch for " + segment.name);
 
+            if (pointerFormat != 1 && pointerFormat != 2 && pointerFormat != 6
+                    && pointerFormat != 9 && pointerFormat != 12)
+                throw new IllegalArgumentException("chained pointer format " + pointerFormat
+                        + " is not supported by this userland ARM64 loader");
             DyldChainedPointerDecoder.Decoded probe = DyldChainedPointerDecoder.decode(pointerFormat, 0);
             if (!probe.supported) throw new IllegalArgumentException("unsupported chained pointer format " + pointerFormat);
-            int pointerWidth = (pointerFormat == 3 || pointerFormat == 4 || pointerFormat == 5) ? 4 : 8;
-            if (pointerWidth != 8)
-                throw new IllegalArgumentException("32-bit chained pointers are not valid in this ARM64 loader");
+            int pointerWidth = 8;
 
             long overflowEntries = (recordSize - 22) / 2;
             for (int page = 0; page < pageCount; page++) {
@@ -334,20 +342,28 @@ final class DyldRuntime {
                                      DyldChainedPointerDecoder.Decoded d) {
         long target;
         switch (format) {
-            case 2: // DYLD_CHAINED_PTR_64: vmaddr
-            case 1: // DYLD_CHAINED_PTR_ARM64E: vmaddr for unauthenticated pointers
-            case 10: // DYLD_CHAINED_PTR_ARM64E_FIRMWARE
-                target = d.target | ((long) d.high8 << 56);
-                return target + image.slide;
-            case 6: // DYLD_CHAINED_PTR_64_OFFSET: vm offset
-            case 7: // DYLD_CHAINED_PTR_ARM64E_OFFSET
-            case 9: // DYLD_CHAINED_PTR_ARM64E_USERLAND
-            case 12: // DYLD_CHAINED_PTR_ARM64E_USERLAND24
-            case 13: // DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE
-                target = image.preferredBase + d.target;
-                return target + image.slide;
+            case 1: // DYLD_CHAINED_PTR_ARM64E: unauthenticated target is a vm address
+            case 2: // DYLD_CHAINED_PTR_64: target is a vm address
+                target = addAddress(d.target, image.slide);
+                return addAddress(target, (long) d.high8 << 56);
+            case 6: // DYLD_CHAINED_PTR_64_OFFSET: target is a vm offset
+            case 9: // DYLD_CHAINED_PTR_ARM64E_USERLAND: target is a vm offset
+            case 12: // DYLD_CHAINED_PTR_ARM64E_USERLAND24: target is a vm offset
+                target = addAddress(image.preferredBase, d.target);
+                target = addAddress(target, (long) d.high8 << 56);
+                return addAddress(target, image.slide);
             default:
+                // Shared-cache pointers need the shared-cache base; authenticated
+                // pointers need PAC signing. Neither may be guessed as image-relative.
                 throw new IllegalArgumentException("rebase semantics are not implemented for pointer format " + format);
+        }
+    }
+
+    private static long addAddress(long left, long right) {
+        try {
+            return Math.addExact(left, right);
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException("relocated pointer address overflow", ex);
         }
     }
 
