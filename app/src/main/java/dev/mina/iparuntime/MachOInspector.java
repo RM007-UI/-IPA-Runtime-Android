@@ -18,8 +18,8 @@ final class MachOInspector {
         if (magicBe == 0xfeedfacf || magicBe == 0xfeedface)
             return describeThin(b, 0, b.length, false);
         if (magicBe == 0xcafebabe || magicBe == 0xcafebabf
-                || magicLe == 0xbebafeca || magicLe == 0xbfbafeca)
-            return describeFat(b, magicBe == 0xcafebabf || magicLe == 0xbfbafeca,
+                || magicLe == 0xcafebabe || magicLe == 0xcafebabf)
+            return describeFat(b, magicBe == 0xcafebabf || magicLe == 0xcafebabf,
                     magicBe == 0xcafebabe || magicBe == 0xcafebabf);
         return null;
     }
@@ -59,13 +59,13 @@ final class MachOInspector {
             if (cmdsize < 8 || p + cmdsize > commandEnd) {
                 out.append("\nMalformed load command size"); break;
             }
-            if (isDylibCommand(cmd)) {
+            if (isDylibCommand(cmd) && cmdsize >= 12) {
                 long nameOff = u32(b, (int)p + 8, little);
                 if (nameOff >= 8 && nameOff < cmdsize) {
                     String name = cString(b, (int)(p + nameOff), (int)(p + cmdsize));
                     if (!name.isEmpty() && dylibs.size() < 100) dylibs.add(name);
                 }
-            } else if (cmd == 0x8000001cL) {
+            } else if (cmd == 0x8000001cL && cmdsize >= 12) {
                 long nameOff = u32(b, (int)p + 8, little);
                 if (nameOff >= 8 && nameOff < cmdsize) {
                     String name = cString(b, (int)(p + nameOff), (int)(p + cmdsize));
@@ -116,7 +116,6 @@ final class MachOInspector {
                     else if (magicBe == 0xfeedfacf || magicBe == 0xfeedface) sliceLittle = false;
                     else {
                         out.append(" — unrecognized slice magic");
-                        p = p; // keep parser state unchanged
                         continue;
                     }
                     String inner = describeThin(b, slice, (int)(offset + size), sliceLittle);
