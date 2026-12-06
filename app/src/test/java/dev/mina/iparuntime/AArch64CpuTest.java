@@ -329,6 +329,74 @@ public class AArch64CpuTest {
         assertEquals(3, result.instructions);
     }
 
+    @Test public void darwinMmapCreatesReadWriteAnonymousPageAndMprotectCanMakeItExecutable() {
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
+        DyldRuntime.LoadedImage image = cpuTestImage();
+        AArch64Cpu cpu = AArch64Cpu.forImage(image, bridge);
+
+        cpu.setRegister(0, 0); // addr hint
+        cpu.setRegister(1, 4096);
+        cpu.setRegister(2, DarwinSyscallBridge.PROT_READ | DarwinSyscallBridge.PROT_WRITE);
+        cpu.setRegister(3, DarwinSyscallBridge.MAP_PRIVATE | DarwinSyscallBridge.MAP_ANON);
+        cpu.setRegister(4, -1);
+        cpu.setRegister(5, 0);
+        cpu.setRegister(16, DarwinSyscallBridge.SYS_MMAP);
+        long address = bridge.handleSvc(cpu, DarwinSyscallBridge.DARWIN_SVC);
+        assertFalse(cpu.carryFlag());
+        assertTrue(address > 0);
+        cpu.memory.write(address, 4, 0xd65f03c0L);
+        assertEquals(0xd65f03c0L, cpu.memory.read(address, 4));
+        try {
+            cpu.memory.fetch32(address);
+            fail("RW anonymous page must not be executable");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("non-executable"));
+        }
+
+        cpu.setRegister(0, address);
+        cpu.setRegister(1, 4096);
+        cpu.setRegister(2, DarwinSyscallBridge.PROT_READ | DarwinSyscallBridge.PROT_EXEC);
+        cpu.setRegister(16, DarwinSyscallBridge.SYS_MPROTECT);
+        assertEquals(0, bridge.handleSvc(cpu, DarwinSyscallBridge.DARWIN_SVC));
+        assertEquals(0xd65f03c0, cpu.memory.fetch32(address));
+
+        cpu.setRegister(0, address);
+        cpu.setRegister(1, 4096);
+        cpu.setRegister(16, DarwinSyscallBridge.SYS_MUNMAP);
+        assertEquals(0, bridge.handleSvc(cpu, DarwinSyscallBridge.DARWIN_SVC));
+        try {
+            cpu.memory.read(address, 4);
+            fail("unmapped page must no longer be readable");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("outside mapped"));
+        }
+    }
+
+    @Test public void darwinMmapRejectsWritableExecutablePages() {
+        DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
+        AArch64Cpu cpu = AArch64Cpu.forImage(cpuTestImage(), bridge);
+        cpu.setRegister(0, 0);
+        cpu.setRegister(1, 4096);
+        cpu.setRegister(2, 7);
+        cpu.setRegister(3, DarwinSyscallBridge.MAP_PRIVATE | DarwinSyscallBridge.MAP_ANON);
+        cpu.setRegister(4, -1);
+        cpu.setRegister(5, 0);
+        cpu.setRegister(16, DarwinSyscallBridge.SYS_MMAP);
+        assertEquals(DarwinSyscallBridge.EINVAL, bridge.handleSvc(cpu, DarwinSyscallBridge.DARWIN_SVC));
+        assertTrue(cpu.carryFlag());
+    }
+
+    private static DyldRuntime.LoadedImage cpuTestImage() {
+        DyldRuntime.Segment text = new DyldRuntime.Segment("__TEXT", 0x1000,
+                0x1000, 0, 0x1000, 5, 5);
+        text.mappedAddress = 0x1000;
+        text.bytes = new byte[0x1000];
+        return new DyldRuntime.LoadedImage(
+                java.util.Collections.singletonList(text),
+                java.util.Collections.<DyldRuntime.Section>emptyList(),
+                java.util.Collections.<String>emptyList(), null, 0x1000, 0, false);
+    }
+
     @Test public void darwinWriteRejectsInvalidFileDescriptorAndSetsCarry() {
         DarwinSyscallBridge bridge = new DarwinSyscallBridge((fd, bytes) -> bytes.length, 1);
         byte[] code = words(

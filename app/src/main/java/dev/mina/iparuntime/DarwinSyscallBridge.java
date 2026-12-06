@@ -12,6 +12,15 @@ final class DarwinSyscallBridge implements AArch64Cpu.HostCalls {
     static final long SYS_EXIT = 1;
     static final long SYS_WRITE = 4;
     static final long SYS_GETPID = 20;
+    static final long SYS_MUNMAP = 73;
+    static final long SYS_MPROTECT = 74;
+    static final long SYS_MMAP = 197;
+
+    static final int MAP_PRIVATE = 0x0002;
+    static final int MAP_ANON = 0x1000;
+    static final int PROT_READ = 0x01;
+    static final int PROT_WRITE = 0x02;
+    static final int PROT_EXEC = 0x04;
 
     static final int EPERM = 1;
     static final int EBADF = 9;
@@ -50,6 +59,12 @@ final class DarwinSyscallBridge implements AArch64Cpu.HostCalls {
                 return write(cpu);
             case (int) SYS_GETPID:
                 return processId;
+            case (int) SYS_MMAP:
+                return mmap(cpu);
+            case (int) SYS_MUNMAP:
+                return munmap(cpu);
+            case (int) SYS_MPROTECT:
+                return mprotect(cpu);
             case (int) SYS_EXIT:
                 exitStatus = cpu.register(0);
                 exited = true;
@@ -62,6 +77,46 @@ final class DarwinSyscallBridge implements AArch64Cpu.HostCalls {
 
     long exitStatus() { return exitStatus; }
     boolean hasExited() { return exited; }
+
+    private long mmap(AArch64Cpu cpu) {
+        long addressHint = cpu.register(0);
+        long size = cpu.register(1);
+        long protection = cpu.register(2);
+        long flags = cpu.register(3);
+        long fd = cpu.register(4);
+        long offset = cpu.register(5);
+        // Only anonymous/private mappings at an allocator-chosen address are exposed.
+        if (addressHint != 0 || flags != (MAP_PRIVATE | MAP_ANON) || fd != -1 || offset != 0
+                || protection < 0 || protection > 7 || (protection & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC))
+            return fail(cpu, EINVAL);
+        try {
+            return cpu.mapAnonymous(0, size, (int) protection);
+        } catch (IllegalArgumentException ex) {
+            return fail(cpu, EINVAL);
+        } catch (IllegalStateException ex) {
+            return fail(cpu, ENOMEM);
+        } catch (OutOfMemoryError error) {
+            return fail(cpu, ENOMEM);
+        }
+    }
+
+    private long munmap(AArch64Cpu cpu) {
+        long address = cpu.register(0);
+        long size = cpu.register(1);
+        if (!cpu.unmapAnonymous(address, size)) return fail(cpu, EINVAL);
+        return 0;
+    }
+
+    private long mprotect(AArch64Cpu cpu) {
+        long address = cpu.register(0);
+        long size = cpu.register(1);
+        long protection = cpu.register(2);
+        if (protection < 0 || protection > 7
+                || (protection & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC))
+            return fail(cpu, EINVAL);
+        if (!cpu.protectAnonymous(address, size, (int) protection)) return fail(cpu, EINVAL);
+        return 0;
+    }
 
     private long write(AArch64Cpu cpu) {
         long fdValue = cpu.register(0);

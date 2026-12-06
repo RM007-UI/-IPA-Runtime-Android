@@ -25,6 +25,12 @@ final class AArch64Cpu {
         int fetch32(long address);
     }
 
+    interface VirtualMemory extends Memory {
+        long mapAnonymous(long addressHint, long size, int protection);
+        boolean unmapAnonymous(long address, long size);
+        boolean protectAnonymous(long address, long size, int protection);
+    }
+
     interface HostCalls {
         long handleSvc(AArch64Cpu cpu, int immediate);
     }
@@ -127,6 +133,19 @@ final class AArch64Cpu {
     boolean isHalted() { return halted; }
     void haltFromHostCall() { halted = true; }
     void setCarryFlag(boolean value) { c = value; }
+    long mapAnonymous(long addressHint, long size, int protection) {
+        if (!(memory instanceof VirtualMemory))
+            throw new IllegalStateException("current memory backend does not support anonymous mappings");
+        return ((VirtualMemory) memory).mapAnonymous(addressHint, size, protection);
+    }
+    boolean unmapAnonymous(long address, long size) {
+        return memory instanceof VirtualMemory
+                && ((VirtualMemory) memory).unmapAnonymous(address, size);
+    }
+    boolean protectAnonymous(long address, long size, int protection) {
+        return memory instanceof VirtualMemory
+                && ((VirtualMemory) memory).protectAnonymous(address, size, protection);
+    }
     boolean negativeFlag() { return n; }
     boolean zeroFlag() { return z; }
     boolean carryFlag() { return c; }
@@ -881,15 +900,105 @@ final class AArch64Cpu {
         if (index < 0 || index >= 31) throw new IllegalArgumentException("register index must be x0-x30");
     }
 
-    private static final class ImageMemory implements Memory {
+    private static final class ImageMemory implements VirtualMemory {
+        private static final long PAGE_SIZE = 4096L;
+        private static final long ANON_BASE = 0x0000700000000000L;
+        private static final long MAX_SINGLE_ANON = 16L * 1024L * 1024L;
+        private static final long MAX_TOTAL_ANON = 64L * 1024L * 1024L;
+
         private final List<DyldRuntime.LoadedImage> images;
         private final long stackBase;
         private final byte[] stack;
+        private final List<AnonRegion> anonymous = new ArrayList<>();
+        private long nextAnonAddress = ANON_BASE;
+        private long anonymousBytes;
 
         ImageMemory(List<DyldRuntime.LoadedImage> images, long stackBase, int stackSize) {
             this.images = Collections.unmodifiableList(new ArrayList<>(images));
             this.stackBase = stackBase;
             this.stack = new byte[stackSize];
+        }
+
+        @Override public long mapAnonymous(long addressHint, long requestedSize, int protection) {
+            validateProtection(protection);
+            if (requestedSize <= 0 || requestedSize > MAX_SINGLE_ANON)
+                throw new IllegalArgumentException("anonymous map size must be between 1 byte and 16 MiB");
+            long size = alignPage(requestedSize);
+            if (size > MAX_TOTAL_ANON - anonymousBytes)
+                throw new IllegalArgumentException("anonymous mappings exceed 64 MiB total");
+            long base = addressHint == 0 ? alignPage(nextAnonAddress) : addressHint;
+            if ((base & (PAGE_SIZE - 1)) != 0 || base <= 0 || base > Long.MAX_VALUE - size)
+                throw new IllegalArgumentException("invalid anonymous mapping address");
+            if (overlapsExisting(base, size))
+                throw new IllegalArgumentException("anonymous mapping overlaps existing memory");
+            if (size > Integer.MAX_VALUE)
+                throw new IllegalArgumentException("anonymous mapping is too large for this backend");
+            AnonRegion region = new AnonRegion(base, size, protection);
+            anonymous.add(region);
+            anonymousBytes += size;
+            if (addressHint == 0) nextAnonAddress = base + size + PAGE_SIZE;
+            return base;
+        }
+
+        @Override public boolean unmapAnonymous(long address, long requestedSize) {
+            if ((address & (PAGE_SIZE - 1)) != 0 || requestedSize <= 0) return false;
+            long size;
+            try { size = alignPage(requestedSize); }
+            catch (RuntimeException ex) { return false; }
+            for (int i = 0; i < anonymous.size(); i++) {
+                AnonRegion region = anonymous.get(i);
+                if (region.base == address && region.size == size) {
+                    anonymous.remove(i);
+                    anonymousBytes -= region.size;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override public boolean protectAnonymous(long address, long requestedSize, int protection) {
+            try { validateProtection(protection); }
+            catch (RuntimeException ex) { return false; }
+            if ((address & (PAGE_SIZE - 1)) != 0 || requestedSize <= 0) return false;
+            long size;
+            try { size = alignPage(requestedSize); }
+            catch (RuntimeException ex) { return false; }
+            for (AnonRegion region : anonymous) {
+                if (region.base == address && region.size == size) {
+                    region.protection = protection;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean overlapsExisting(long base, long size) {
+            long end = base + size;
+            long stackEnd = stackBase + stack.length;
+            if (base < stackEnd && stackBase < end) return true;
+            for (DyldRuntime.LoadedImage image : images) {
+                for (DyldRuntime.Segment segment : image.segments) {
+                    if (segment.bytes == null) continue;
+                    long segEnd = segment.mappedAddress + segment.bytes.length;
+                    if (base < segEnd && segment.mappedAddress < end) return true;
+                }
+            }
+            for (AnonRegion region : anonymous) {
+                long regionEnd = region.base + region.size;
+                if (base < regionEnd && region.base < end) return true;
+            }
+            return false;
+        }
+
+        private static long alignPage(long size) {
+            if (size <= 0 || size > Long.MAX_VALUE - (PAGE_SIZE - 1))
+                throw new IllegalArgumentException("invalid mapping size");
+            return (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+        }
+
+        private static void validateProtection(int protection) {
+            if ((protection & ~7) != 0 || (protection & 6) == 6)
+                throw new IllegalArgumentException("protection must be valid and may not be writable+executable");
         }
 
         long stackTop() { return stackBase + stack.length - 16; }
@@ -904,30 +1013,30 @@ final class AArch64Cpu {
         @Override public void write(long address, int width, long value) {
             checkWidth(width);
             Area area = area(address, width);
-            if (area.segment != null && (area.segment.initProt & 2) == 0)
-                throw new IllegalStateException("write to non-writable Mach-O segment " + area.segment.name);
+            if ((area.protection & 2) == 0)
+                throw new IllegalStateException("write to non-writable memory at 0x" + Long.toHexString(address));
             for (int i = 0; i < width; i++) writeByte(area, i, (byte) (value >>> (8 * i)));
         }
 
         @Override public Vector128 read128(long address) {
             Area area = area(address, 16);
-            if (area.segment != null && (area.segment.initProt & 1) == 0)
-                throw new IllegalStateException("read from unreadable Mach-O segment " + area.segment.name);
+            if ((area.protection & 1) == 0)
+                throw new IllegalStateException("read from unreadable memory at 0x" + Long.toHexString(address));
             return new Vector128(readLong(area.bytes, area.offset), readLong(area.bytes, area.offset + 8));
         }
 
         @Override public void write128(long address, Vector128 value) {
             Area area = area(address, 16);
-            if (area.segment != null && (area.segment.initProt & 2) == 0)
-                throw new IllegalStateException("write to non-writable Mach-O segment " + area.segment.name);
+            if ((area.protection & 2) == 0)
+                throw new IllegalStateException("write to non-writable memory at 0x" + Long.toHexString(address));
             writeLong(area.bytes, area.offset, value.low);
             writeLong(area.bytes, area.offset + 8, value.high);
         }
 
         @Override public int fetch32(long address) {
             Area area = area(address, 4);
-            if (area.segment != null && (area.segment.initProt & 4) == 0)
-                throw new IllegalStateException("instruction fetch from non-executable segment " + area.segment.name);
+            if ((area.protection & 4) == 0)
+                throw new IllegalStateException("instruction fetch from non-executable memory at 0x" + Long.toHexString(address));
             return (int) read(address, 4);
         }
 
@@ -943,8 +1052,8 @@ final class AArch64Cpu {
 
         private int readByte(long address) {
             Area area = area(address, 1);
-            if (area.segment != null && (area.segment.initProt & 1) == 0)
-                throw new IllegalStateException("read from unreadable Mach-O segment " + area.segment.name);
+            if ((area.protection & 1) == 0)
+                throw new IllegalStateException("read from unreadable memory at 0x" + Long.toHexString(address));
             return area.bytes[area.offset] & 255;
         }
 
@@ -955,17 +1064,22 @@ final class AArch64Cpu {
         private Area area(long address, int width) {
             if (address >= stackBase && address <= stackBase + stack.length
                     && width <= stackBase + stack.length - address) {
-                return new Area(stack, (int) (address - stackBase), null);
+                return new Area(stack, (int) (address - stackBase), 3, null);
+            }
+            for (AnonRegion region : anonymous) {
+                long offset = address - region.base;
+                if (offset >= 0 && offset <= region.bytes.length && width <= region.bytes.length - offset)
+                    return new Area(region.bytes, (int) offset, region.protection, null);
             }
             for (DyldRuntime.LoadedImage image : images) {
                 for (DyldRuntime.Segment segment : image.segments) {
                     if (segment.bytes == null) continue;
                     long offset = address - segment.mappedAddress;
                     if (offset >= 0 && offset <= segment.bytes.length && width <= segment.bytes.length - offset)
-                        return new Area(segment.bytes, (int) offset, segment);
+                        return new Area(segment.bytes, (int) offset, segment.initProt, segment);
                 }
             }
-            throw new IllegalStateException("memory access outside mapped image/stack: 0x"
+            throw new IllegalStateException("memory access outside mapped image/stack/anonymous regions: 0x"
                     + Long.toHexString(address));
         }
 
@@ -974,13 +1088,27 @@ final class AArch64Cpu {
                 throw new IllegalArgumentException("memory width must be 1, 2, 4 or 8 bytes");
         }
 
+        private static final class AnonRegion {
+            final long base, size;
+            final byte[] bytes;
+            int protection;
+            AnonRegion(long base, long size, int protection) {
+                this.base = base;
+                this.size = size;
+                this.bytes = new byte[(int) size];
+                this.protection = protection;
+            }
+        }
+
         private static final class Area {
             final byte[] bytes;
             final int offset;
+            final int protection;
             final DyldRuntime.Segment segment;
-            Area(byte[] bytes, int offset, DyldRuntime.Segment segment) {
+            Area(byte[] bytes, int offset, int protection, DyldRuntime.Segment segment) {
                 this.bytes = bytes;
                 this.offset = offset;
+                this.protection = protection;
                 this.segment = segment;
             }
         }
