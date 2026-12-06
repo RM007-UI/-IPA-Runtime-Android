@@ -1,5 +1,9 @@
 package dev.mina.iparuntime;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
  * Small, bounded AArch64 interpreter for test programs and future iOS runtime
  * work. It executes a documented subset of A64 instructions; unsupported
@@ -67,10 +71,24 @@ final class AArch64Cpu {
 
     static AArch64Cpu forImage(DyldRuntime.LoadedImage image, HostCalls hostCalls, int stackSize) {
         if (image == null) throw new IllegalArgumentException("loaded image is required");
+        return forImages(Collections.singletonList(image), hostCalls, stackSize);
+    }
+
+    static AArch64Cpu forImages(List<DyldRuntime.LoadedImage> images, HostCalls hostCalls) {
+        return forImages(images, hostCalls, DEFAULT_STACK_SIZE);
+    }
+
+    static AArch64Cpu forImages(List<DyldRuntime.LoadedImage> images,
+                                HostCalls hostCalls, int stackSize) {
+        if (images == null || images.isEmpty() || images.size() > 512)
+            throw new IllegalArgumentException("one to 512 loaded images are required");
+        for (DyldRuntime.LoadedImage image : images) {
+            if (image == null) throw new IllegalArgumentException("loaded image list contains null");
+        }
         if (stackSize < 64 * 1024 || stackSize > 64 * 1024 * 1024)
             throw new IllegalArgumentException("stack size must be between 64 KiB and 64 MiB");
         int aligned = (stackSize + 4095) & ~4095;
-        ImageMemory memory = new ImageMemory(image, DEFAULT_STACK_BASE, aligned);
+        ImageMemory memory = new ImageMemory(images, DEFAULT_STACK_BASE, aligned);
         AArch64Cpu cpu = new AArch64Cpu(memory, hostCalls);
         cpu.sp = memory.stackTop();
         return cpu;
@@ -778,12 +796,12 @@ final class AArch64Cpu {
     }
 
     private static final class ImageMemory implements Memory {
-        private final DyldRuntime.LoadedImage image;
+        private final List<DyldRuntime.LoadedImage> images;
         private final long stackBase;
         private final byte[] stack;
 
-        ImageMemory(DyldRuntime.LoadedImage image, long stackBase, int stackSize) {
-            this.image = image;
+        ImageMemory(List<DyldRuntime.LoadedImage> images, long stackBase, int stackSize) {
+            this.images = Collections.unmodifiableList(new ArrayList<>(images));
             this.stackBase = stackBase;
             this.stack = new byte[stackSize];
         }
@@ -853,11 +871,13 @@ final class AArch64Cpu {
                     && width <= stackBase + stack.length - address) {
                 return new Area(stack, (int) (address - stackBase), null);
             }
-            for (DyldRuntime.Segment segment : image.segments) {
-                if (segment.bytes == null) continue;
-                long offset = address - segment.mappedAddress;
-                if (offset >= 0 && offset <= segment.bytes.length && width <= segment.bytes.length - offset)
-                    return new Area(segment.bytes, (int) offset, segment);
+            for (DyldRuntime.LoadedImage image : images) {
+                for (DyldRuntime.Segment segment : image.segments) {
+                    if (segment.bytes == null) continue;
+                    long offset = address - segment.mappedAddress;
+                    if (offset >= 0 && offset <= segment.bytes.length && width <= segment.bytes.length - offset)
+                        return new Area(segment.bytes, (int) offset, segment);
+                }
             }
             throw new IllegalStateException("memory access outside mapped image/stack: 0x"
                     + Long.toHexString(address));
