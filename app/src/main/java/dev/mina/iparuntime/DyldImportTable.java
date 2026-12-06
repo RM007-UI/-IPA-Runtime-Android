@@ -50,13 +50,15 @@ final class DyldImportTable {
             long addend = 0;
             if (importsFormat == 3) {
                 long raw = u64(blob, pos);
-                libraryOrdinal = (short)(raw & 0xffff);
+                int rawOrdinal = (int)(raw & 0xffff);
+                libraryOrdinal = rawOrdinal > 0xfff0 ? (short)rawOrdinal : rawOrdinal;
                 weak = ((raw >>> 16) & 1) != 0;
                 nameOffset = (raw >>> 32) & 0xffffffffL;
                 addend = u64(blob, pos + 8);
             } else {
                 long raw = u32(blob, pos);
-                libraryOrdinal = (byte)(raw & 0xff);
+                int rawOrdinal = (int)(raw & 0xff);
+                libraryOrdinal = rawOrdinal > 0xf0 ? (byte)rawOrdinal : rawOrdinal;
                 weak = ((raw >>> 8) & 1) != 0;
                 nameOffset = (raw >>> 9) & 0x7fffff;
                 if (importsFormat == 2) addend = (int)u32(blob, pos + 4);
