@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
 
                 if (name.startsWith("Payload/") && binaries.size() < 50) {
                     try (InputStream bin = zip.getInputStream(e)) {
-                        byte[] head = new byte[4096];
+                        byte[] head = new byte[256 * 1024];
                         int got = bin.read(head);
                         if (got > 0) {
                             byte[] exact = new byte[got];
@@ -136,7 +136,7 @@ public class MainActivity extends Activity {
                         Map<String, Object> meta = binary
                                 ? BinaryPlistReader.read(plistBytes)
                                 : PlistReader.readXml(new java.io.ByteArrayInputStream(plistBytes));
-                        report.append("\\nInfo.plist: ").append(binary ? "Binary plist" : "XML plist").append("\\n");
+                        report.append("\nInfo.plist: ").append(binary ? "Binary plist" : "XML plist").append("\\n");
                         appendField(report, meta, "CFBundleDisplayName", "نام نمایشی");
                         appendField(report, meta, "CFBundleName", "نام برنامه");
                         appendField(report, meta, "CFBundleIdentifier", "Bundle ID");
@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
         report.append("\nنمونه فایل‌های بسته:\n");
         for (String entry : entries) report.append(" • ").append(entry).append("\n");
         report.append("\nوضعیت: تحلیل ZIP، XML Info.plist و سربرگ Mach-O انجام شد.\n");
-        report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ Info.plist باینری و dyld/Objective-C/UIKit هنوز پشتیبانی نمی‌شوند.");
+        report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ dyld، Objective-C Runtime و Foundation/UIKit هنوز پیاده‌سازی نشده‌اند.");
         temp.delete();
         return report.toString();
     }
