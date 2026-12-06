@@ -77,6 +77,68 @@ public class AArch64CpuTest {
         assertEquals(1, cpu.register(1));
     }
 
+    @Test public void executesLogicalImmediateMask() {
+        byte[] code = words(
+                0xd2824681, // movz x1, #0x1234
+                0x92401c20, // and x0, x1, #0xff
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x5000, 0x1000);
+        memory.put(0x5000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x5000, 10);
+        assertEquals(0x34, cpu.register(0));
+    }
+
+    @Test public void executesUnscaledNegativeOffsetLoadAndStore() {
+        byte[] code = words(
+                0xd2800540, // movz x0, #42
+                0xd2822101, // movz x1, #0x1108
+                0xf81f8020, // stur x0, [x1, #-8]
+                0xf85f8022, // ldur x2, [x1, #-8]
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x1000, 20);
+        assertEquals(42, cpu.register(2));
+        assertEquals(42, memory.read(0x1100, 8));
+    }
+
+    @Test public void executesRegisterOffsetLoadAndStore() {
+        byte[] code = words(
+                0xd2800540, // movz x0, #42
+                0xd2822001, // movz x1, #0x1100
+                0xd2800042, // movz x2, #2
+                0xf8227820, // str x0, [x1, x2, lsl #3]
+                0xf8627823, // ldr x3, [x1, x2, lsl #3]
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x1000, 20);
+        assertEquals(42, cpu.register(3));
+        assertEquals(42, memory.read(0x1110, 8));
+    }
+
+    @Test public void executesUnsignedDivideAndReadsNzcv() {
+        byte[] code = words(
+                0xd2800c81, // movz x1, #100
+                0xd2800082, // movz x2, #4
+                0x9ac20820, // udiv x0, x1, x2
+                0xd53b4203, // mrs x3, nzcv
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x6000, 0x1000);
+        memory.put(0x6000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x6000, 20);
+        assertEquals(25, cpu.register(0));
+        assertEquals(0, cpu.register(3) & 0xf0000000L);
+    }
+
     @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
         TestMemory memory = new TestMemory(0x4000, 0x1000);
         memory.put(0x4000, words(0xffffffff));
