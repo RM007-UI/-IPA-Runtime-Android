@@ -45,7 +45,7 @@ public class DyldChainedFixupWalkerTest {
     @Test public void rejectsPointerWordThatCrossesPageBoundary() {
         byte[] image=sampleImage(0x0ffc,0x1234L,2);
         String result=DyldChainedFixupWalker.inspect(image);
-        assertTrue(result,result.contains("crosses page boundary"));
+        assertTrue(result,result.contains("chain start outside page"));
     }
 
     @Test public void reportsNoFixupCommandForPlainArm64MachO() {
