@@ -52,6 +52,11 @@ final class MachOInspector {
         List<String> dylibs = new ArrayList<>();
         List<String> rpaths = new ArrayList<>();
         String platform = null;
+        List<String> segments = new ArrayList<>();
+        String entryPoint = null;
+        String symbolTable = null;
+        boolean hasCodeSignature = false;
+        boolean encrypted = false;
         long p = commandStart;
         for (int i = 0; i < (int)ncmds; i++) {
             if (p + 8 > commandEnd) { out.append("\nMalformed load command header"); break; }
@@ -72,6 +77,31 @@ final class MachOInspector {
                     String name = cString(b, (int)(p + nameOff), (int)(p + cmdsize));
                     if (!name.isEmpty() && rpaths.size() < 40) rpaths.add(name);
                 }
+            } else if (cmd == 0x19L && cmdsize >= 72) { // LC_SEGMENT_64
+                String segment = cString(b, (int)p + 8, (int)p + 24);
+                long vmAddress = u64(b, (int)p + 24, little);
+                long vmSize = u64(b, (int)p + 32, little);
+                long fileOffset = u64(b, (int)p + 40, little);
+                long fileSize = u64(b, (int)p + 48, little);
+                if (segments.size() < 64) {
+                    segments.add(segment + " vm=0x" + Long.toHexString(vmAddress)
+                            + "+0x" + Long.toHexString(vmSize)
+                            + " file=0x" + Long.toHexString(fileOffset)
+                            + "+0x" + Long.toHexString(fileSize));
+                }
+            } else if (cmd == 0x80000028L && cmdsize >= 24) { // LC_MAIN
+                long entryOffset = u64(b, (int)p + 8, little);
+                long stackSize = u64(b, (int)p + 16, little);
+                entryPoint = "file offset 0x" + Long.toHexString(entryOffset)
+                        + ", stack 0x" + Long.toHexString(stackSize);
+            } else if (cmd == 0x02L && cmdsize >= 24) { // LC_SYMTAB
+                long symbols = u32(b, (int)p + 12, little);
+                long strings = u32(b, (int)p + 20, little);
+                symbolTable = symbols + " symbols, string table " + strings + " bytes";
+            } else if (cmd == 0x1dL && cmdsize >= 16) { // LC_CODE_SIGNATURE
+                hasCodeSignature = true;
+            } else if ((cmd == 0x21L || cmd == 0x2cL) && cmdsize >= 20) { // LC_ENCRYPTION_INFO(_64)
+                encrypted = u32(b, (int)p + 16, little) != 0;
             } else if (cmd == 0x32L && cmdsize >= 24) {
                 platform = platformName(read32(b, (int)p + 8, little));
             } else if (cmd == 0x25L && cmdsize >= 16) {
@@ -80,6 +110,14 @@ final class MachOInspector {
             p += cmdsize;
         }
         if (platform != null) out.append("\nPlatform: ").append(platform);
+        if (!segments.isEmpty()) {
+            out.append("\nSegments (").append(segments.size()).append("):");
+            for (String segment : segments) out.append("\n  • ").append(segment);
+        }
+        if (entryPoint != null) out.append("\nEntry point: ").append(entryPoint);
+        if (symbolTable != null) out.append("\nSymbol table: ").append(symbolTable);
+        out.append("\nCode signature command: ").append(hasCodeSignature ? "present" : "not found");
+        out.append("\nEncrypted payload flag: ").append(encrypted ? "yes" : "no");
         if (!dylibs.isEmpty()) {
             out.append("\nLinked libraries (").append(dylibs.size()).append("):");
             for (String d : dylibs) out.append("\n  • ").append(d);
