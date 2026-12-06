@@ -127,11 +127,17 @@ final class AArch64Cpu {
         if (executeMoveWide(instruction)) return true;
         if (executeAddSubImmediate(instruction)) return true;
         if (executeAddSubShifted(instruction)) return true;
+        if (executeLogicalImmediate(instruction)) return true;
         if (executeLogicalShifted(instruction)) return true;
         if (executeConditionalSelect(instruction)) return true;
         if (executeMultiplyAdd(instruction)) return true;
+        if (executeDivide(instruction)) return true;
+        if (executeSystemRegister(instruction)) return true;
         if (executeLoadStoreUnsigned(instruction)) return true;
+        if (executeLoadStoreUnscaled(instruction)) return true;
+        if (executeLoadStoreRegisterOffset(instruction)) return true;
         if (executeLoadStorePair(instruction)) return true;
+        if (executeBarrierOrBti(instruction)) return true;
         if (executeSvc(instruction)) return true;
 
         throw fault("unsupported AArch64 opcode 0x" + Integer.toHexString(instruction));
@@ -201,6 +207,61 @@ final class AArch64Cpu {
         if (setFlags) setAddSubFlags(left, right, result, width, subtract);
         writeReg(rd, result, width, false);
         return true;
+    }
+
+    private boolean executeLogicalImmediate(int insn) {
+        if ((insn & 0x1f800000) != 0x12000000) return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        int nBit = (insn >>> 22) & 1;
+        if (width == 32 && nBit != 0) throw fault("invalid 32-bit logical immediate N bit");
+        int immr = (insn >>> 16) & 0x3f;
+        int imms = (insn >>> 10) & 0x3f;
+        long immediate = decodeBitmaskImmediate(nBit, immr, imms, width);
+        int opc = (insn >>> 29) & 3;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        long left = readReg(rn, width, false);
+        long result;
+        switch (opc) {
+            case 0: result = left & immediate; break; // AND
+            case 1: result = left | immediate; break; // ORR
+            case 2: result = left ^ immediate; break; // EOR
+            case 3:
+                result = left & immediate;             // ANDS
+                n = (result & signBit(width)) != 0;
+                z = (result & widthMask(width)) == 0;
+                c = false;
+                v = false;
+                break;
+            default: throw fault("invalid logical immediate operation");
+        }
+        writeReg(rd, result & widthMask(width), width, false);
+        return true;
+    }
+
+    private static long decodeBitmaskImmediate(int n, int immr, int imms, int width) {
+        int combined = (n << 6) | ((~imms) & 0x3f);
+        int len = highestSetBit(combined);
+        if (len < 1) throw new IllegalArgumentException("reserved logical bitmask immediate");
+        int levels = (1 << len) - 1;
+        int s = imms & levels;
+        int r = immr & levels;
+        if (s == levels) throw new IllegalArgumentException("reserved all-ones logical bitmask immediate");
+        int elementSize = 1 << len;
+        long elementMask = elementSize == 64 ? -1L : (1L << elementSize) - 1L;
+        long element = s == 63 ? -1L : (1L << (s + 1)) - 1L;
+        element &= elementMask;
+        if (r != 0) element = ((element >>> r) | (element << (elementSize - r))) & elementMask;
+        long result = 0;
+        for (int bit = 0; bit < width; bit += elementSize) {
+            result |= element << bit;
+        }
+        return result & widthMask(width);
+    }
+
+    private static int highestSetBit(int value) {
+        if (value <= 0) return -1;
+        return 31 - Integer.numberOfLeadingZeros(value);
     }
 
     private boolean executeLogicalShifted(int insn) {
@@ -345,6 +406,105 @@ final class AArch64Cpu {
         return true;
     }
 
+    private boolean executeDivide(int insn) {
+        int operation = insn & 0x7fe0fc00;
+        boolean signed;
+        if (operation == 0x1ac00800) signed = false;       // UDIV
+        else if (operation == 0x1ac00c00) signed = true;  // SDIV
+        else return false;
+        int width = (insn >>> 31) != 0 ? 64 : 32;
+        int rm = (insn >>> 16) & 31;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        long numerator = readReg(rn, width, false);
+        long denominator = readReg(rm, width, false);
+        long result;
+        if (denominator == 0) {
+            result = 0;
+        } else if (signed) {
+            long left = width == 32 ? (int) numerator : numerator;
+            long right = width == 32 ? (int) denominator : denominator;
+            result = left == Long.MIN_VALUE && right == -1 ? left : left / right;
+        } else {
+            result = width == 32
+                    ? Long.divideUnsigned(numerator & 0xffffffffL, denominator & 0xffffffffL)
+                    : Long.divideUnsigned(numerator, denominator);
+        }
+        writeReg(rd, result, width, false);
+        return true;
+    }
+
+    private boolean executeSystemRegister(int insn) {
+        if ((insn & 0xffffffe0) == 0xd53b4200) { // MRS Xt, NZCV
+            long flags = (n ? 1L << 31 : 0) | (z ? 1L << 30 : 0)
+                    | (c ? 1L << 29 : 0) | (v ? 1L << 28 : 0);
+            writeReg(insn & 31, flags, 64, false);
+            return true;
+        }
+        if ((insn & 0xffffffe0) == 0xd51b4200) { // MSR NZCV, Xt
+            long flags = readReg(insn & 31, 64, false);
+            n = (flags & (1L << 31)) != 0;
+            z = (flags & (1L << 30)) != 0;
+            c = (flags & (1L << 29)) != 0;
+            v = (flags & (1L << 28)) != 0;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean executeLoadStoreUnscaled(int insn) {
+        if ((insn & 0x3b200c00) != 0x38000000) return false;
+        int bytes = 1 << ((insn >>> 30) & 3);
+        int opc = (insn >>> 22) & 3;
+        int mode = (insn >>> 10) & 3;
+        if (mode == 2) throw fault("unprivileged load/store is not implemented");
+        int rn = (insn >>> 5) & 31;
+        int rt = insn & 31;
+        long immediate = signExtend((insn >>> 12) & 0x1ff, 9);
+        long base = readReg(rn, 64, true);
+        long address = mode == 1 ? base : addAddress(base, immediate);
+        transferMemory(rt, address, bytes, opc);
+        if (mode == 1 || mode == 3) writeReg(rn, addAddress(base, immediate), 64, true);
+        return true;
+    }
+
+    private boolean executeLoadStoreRegisterOffset(int insn) {
+        if ((insn & 0x3b200c00) != 0x38200800) return false;
+        int bytes = 1 << ((insn >>> 30) & 3);
+        int opc = (insn >>> 22) & 3;
+        int rm = (insn >>> 16) & 31;
+        int option = (insn >>> 13) & 7;
+        boolean scaled = ((insn >>> 12) & 1) != 0;
+        int rn = (insn >>> 5) & 31;
+        int rt = insn & 31;
+        long index;
+        switch (option) {
+            case 2: index = readReg(rm, 32, false); break; // UXTW
+            case 3: index = readReg(rm, 64, false); break; // UXTX/LSL
+            case 6: index = signExtend(readReg(rm, 32, false), 32); break; // SXTW
+            case 7: index = readReg(rm, 64, false); break; // SXTX
+            default: throw fault("unsupported register-offset extension");
+        }
+        if (scaled) index <<= Integer.numberOfTrailingZeros(bytes);
+        long address = addAddress(readReg(rn, 64, true), index);
+        transferMemory(rt, address, bytes, opc);
+        return true;
+    }
+
+    private void transferMemory(int rt, long address, int bytes, int opc) {
+        if (opc == 0) {
+            memory.write(address, bytes, readReg(rt, bytes == 8 ? 64 : 32, false));
+        } else if (opc == 1) {
+            writeReg(rt, memory.read(address, bytes), bytes == 8 ? 64 : 32, false);
+        } else if (opc == 2 || opc == 3) {
+            if (bytes == 8) throw fault("invalid signed 64-bit load encoding");
+            long signed = signExtend(memory.read(address, bytes), bytes * 8);
+            writeReg(rt, signed, opc == 2 ? 64 : 32, false);
+        } else {
+            throw fault("unsupported load/store operation");
+        }
+    }
+
     private boolean executeLoadStoreUnsigned(int insn) {
         if ((insn & 0x3b000000) != 0x39000000) return false;
         int sizeCode = (insn >>> 30) & 3;
@@ -401,6 +561,15 @@ final class AArch64Cpu {
             writeReg(rn, updated, 64, true);
         }
         return true;
+    }
+
+    private boolean executeBarrierOrBti(int insn) {
+        // These ordering hints are inert in this single-threaded interpreter.
+        if (insn == 0xd5033f9f || insn == 0xd5033fbf || insn == 0xd5033fdf
+                || insn == 0xd503245f || insn == 0xd503249f || insn == 0xd50324df) {
+            return true; // DSB, DMB, ISB, BTI c/j/jc
+        }
+        return false;
     }
 
     private boolean executeSvc(int insn) {
