@@ -18,10 +18,11 @@ final class MachOInspector {
         if (magicBe == 0xfeedfacf || magicBe == 0xfeedface)
             return describeThin(b, 0, b.length, false);
         if (magicBe == 0xcafebabe || magicBe == 0xcafebabf
-                || magicLe == 0xcafebabe || magicLe == 0xcafebabf)
+                || magicLe == 0xcafebabe || magicLe == 0xcafebabf) {
             boolean fatLittleEndian = !(magicBe == 0xcafebabe || magicBe == 0xcafebabf);
             return describeFat(b, magicBe == 0xcafebabf || magicLe == 0xcafebabf,
                     fatLittleEndian);
+        }
         return null;
     }
 
