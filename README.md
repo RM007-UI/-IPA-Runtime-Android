@@ -9,12 +9,12 @@
 قابلیت‌های پیاده‌سازی‌شده:
 - انتخاب فایل IPA از حافظهٔ دستگاه
 - خواندن ساختار ZIP و مسیر استاندارد `Payload/*.app`
-- استخراج اطلاعات اصلی `Info.plist` در قالب XML: نام، Bundle ID، نسخه، Build، حداقل نسخهٔ iOS و فایل اجرایی
+- استخراج اطلاعات اصلی `Info.plist` در قالب XML و binary plist: نام، Bundle ID، نسخه، Build، حداقل نسخهٔ iOS و فایل اجرایی
 - شناسایی سربرگ‌های Mach-O و Universal/FAT و گزارش معماری‌های موجود
 - ساخت APK آزمایشی با GitHub Actions
 
 محدودیت‌های فعلی:
-- `Info.plist` باینری هنوز پشتیبانی نمی‌شود.
+- برخی انواع کم‌کاربرد یا پیچیدهٔ object در binary plist هنوز پشتیبانی نمی‌شوند و باید با نمونه‌های واقعی آزموده شوند.
 - load commandها، زنجیرهٔ وابستگی dylib/framework، dyld، Objective-C runtime و APIهای Foundation/UIKit پیاده‌سازی نشده‌اند.
 - هیچ کد اجرایی iOS بارگذاری یا اجرا نمی‌شود؛ بنابراین Instagram و Telegram نسخهٔ iOS در این مرحله قابل اجرا نیستند.
 
