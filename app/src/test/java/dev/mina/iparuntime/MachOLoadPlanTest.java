@@ -31,7 +31,7 @@ public class MachOLoadPlanTest {
     }
 
     @Test public void rejectsSegmentBeyondFileBounds() {
-        String result = MachOLoadPlan.inspect(sample(0x5000,0x1000),0x2000);
+        String result = MachOLoadPlan.inspect(sample(0x3000,0x1000),0x2000);
         assertTrue(result,result.contains("Load plan rejected"));
         assertTrue(result,result.contains("exceeds executable file"));
     }
