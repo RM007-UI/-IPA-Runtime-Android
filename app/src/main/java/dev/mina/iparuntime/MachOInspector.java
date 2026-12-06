@@ -123,6 +123,9 @@ final class MachOInspector {
         while (p < end && b[p] != 0) p++;
         return new String(b, start, p - start, StandardCharsets.UTF_8);
     }
+    private static int u32le(byte[] b, int p) { return (int)u32(b, p, true); }
+    private static int u32be(byte[] b, int p) { return (int)u32(b, p, false); }
+
     private static int read32(byte[] b, int p, boolean le) {
         return (int)u32(b, p, le);
     }
