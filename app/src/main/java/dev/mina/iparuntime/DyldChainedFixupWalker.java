@@ -39,6 +39,13 @@ final class DyldChainedFixupWalker {
         System.arraycopy(image, blobStart, blob, 0, blob.length);
 
         List<Segment> segments = readSegments(image, (int)sliceBase, (int)sliceEnd);
+        List<DyldImportTable.Entry> imports = java.util.Collections.emptyList();
+        String importWarning = null;
+        try {
+            imports = DyldImportTable.parse(blob);
+        } catch (RuntimeException ex) {
+            importWarning = ex.getMessage();
+        }
         long startsOffset = u32(blob, 4);
         if (startsOffset < 28) throw new IllegalArgumentException("starts table overlaps fixups header");
         require(blob, startsOffset, 4);
@@ -98,7 +105,7 @@ final class DyldChainedFixupWalker {
                         last = (entry & 0x8000) != 0;
                         int chainStart = entry & 0x7fff;
                         long[] counts = walkChain(image, sliceBase, sliceEnd, segment, pageBase,
-                                chainStart, pageSize, pointerWidth, pointerFormat, maxValidPointer, samples,
+                                chainStart, pageSize, pointerWidth, pointerFormat, maxValidPointer, imports, samples,
                                 pointers, binds, rebases, nonPointers);
                         pointers = counts[0]; binds = counts[1]; rebases = counts[2]; nonPointers = counts[3];
                         chains++;
@@ -106,7 +113,7 @@ final class DyldChainedFixupWalker {
                     }
                 } else {
                     long[] counts = walkChain(image, sliceBase, sliceEnd, segment, pageBase,
-                            pageStart, pageSize, pointerWidth, pointerFormat, maxValidPointer, samples,
+                            pageStart, pageSize, pointerWidth, pointerFormat, maxValidPointer, imports, samples,
                             pointers, binds, rebases, nonPointers);
                     pointers = counts[0]; binds = counts[1]; rebases = counts[2]; nonPointers = counts[3];
                     chains++;
@@ -121,7 +128,9 @@ final class DyldChainedFixupWalker {
                 .append("\nBind entries: ").append(binds)
                 .append("\nRebase entries: ").append(rebases)
                 .append("\n32-bit non-pointer entries: ").append(nonPointers)
-                .append("\nUnsupported segment pointer formats: ").append(unsupported);
+                .append("\nUnsupported segment pointer formats: ").append(unsupported)
+                .append("\nImport symbols parsed: ").append(imports.size());
+        if (importWarning != null) out.append("\nImport table warning: ").append(importWarning);
         if (!samples.isEmpty()) {
             out.append("\nPointer samples:");
             for (String sample : samples) out.append("\n  • ").append(sample);
@@ -132,7 +141,7 @@ final class DyldChainedFixupWalker {
 
     private static long[] walkChain(byte[] image, long sliceBase, long sliceEnd, Segment segment,
             long pageBase, int chainStart, int pageSize, int pointerWidth, int pointerFormat,
-            long maxValidPointer, List<String> samples, long pointers, long binds,
+            long maxValidPointer, List<DyldImportTable.Entry> imports, List<String> samples, long pointers, long binds,
             long rebases, long nonPointers) {
         if (chainStart < 0 || chainStart + pointerWidth > pageSize)
             throw new IllegalArgumentException("chain start outside page in " + segment.name);
@@ -163,8 +172,14 @@ final class DyldChainedFixupWalker {
             else if (decoded.bind) binds++;
             else rebases++;
             if (samples.size() < 12) {
+                String detail = decoded.describe();
+                if (decoded.bind && decoded.ordinal >= 0 && decoded.ordinal < imports.size()) {
+                    detail += ", import={" + imports.get((int)decoded.ordinal).describe() + "}";
+                } else if (decoded.bind) {
+                    detail += ", import=(ordinal outside parsed import table)";
+                }
                 samples.add(segment.name + " +0x" + Long.toHexString(pageBase+cursor)
-                        + ": " + decoded.describe());
+                        + ": " + detail);
             }
             long next = decoded.nextBytes();
             if (decoded.next == 0) break;
