@@ -26,6 +26,41 @@ final class MachOInspector {
         return null;
     }
 
+    /** Returns {sliceOffset, sliceSize} for the ARM64 slice in thin or FAT Mach-O. */
+    static long[] findArm64SliceRange(byte[] b) {
+        if (b == null || b.length < 8) return null;
+        int le = u32le(b, 0), be = u32be(b, 0);
+        if (le == 0xfeedfacf || be == 0xfeedfacf) {
+            boolean little = le == 0xfeedfacf;
+            if (read32(b, 4, little) != 0x0100000c || b.length < 32) return null;
+            return new long[] {0, b.length};
+        }
+        boolean fatBig = be == 0xcafebabe || be == 0xcafebabf;
+        boolean fatLittle = le == 0xcafebabe || le == 0xcafebabf;
+        if (!fatBig && !fatLittle) return null;
+        boolean little = fatLittle;
+        boolean fat64 = (fatBig && be == 0xcafebabf) || (fatLittle && le == 0xcafebabf);
+        long count = u32(b, 4, little);
+        int stride = fat64 ? 32 : 20;
+        if (count < 1 || count > 64 || 8L + count * stride > b.length) return null;
+        for (int i = 0; i < (int)count; i++) {
+            int p = 8 + i * stride;
+            if (read32(b, p, little) != 0x0100000c) continue;
+            long offset = fat64 ? u64(b, p + 8, little) : u32(b, p + 8, little);
+            long size = fat64 ? u64(b, p + 16, little) : u32(b, p + 12, little);
+            if (offset < 0 || size < 32 || offset > b.length || size > b.length - offset) return null;
+            int base = (int)offset;
+            int magicLe = u32le(b, base), magicBe = u32be(b, base);
+            boolean sliceLittle;
+            if (magicLe == 0xfeedfacf) sliceLittle = true;
+            else if (magicBe == 0xfeedfacf) sliceLittle = false;
+            else return null;
+            if (read32(b, base + 4, sliceLittle) != 0x0100000c) return null;
+            return new long[] {offset, size};
+        }
+        return null;
+    }
+
     /** Returns {fileOffset, size} for LC_DYLD_CHAINED_FIXUPS, selecting ARM64 from FAT images. */
     static long[] findChainedFixupsRange(byte[] b) {
         if (b == null || b.length < 4) return null;
