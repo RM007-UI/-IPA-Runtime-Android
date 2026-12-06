@@ -81,7 +81,7 @@ final class MachOLoadPlan {
         if (entryOffset != null) {
             boolean found=false;
             for (Segment s:segments) {
-                if (s.fileSize > 0 && entryOffset >= s.fileOff && entryOffset < s.fileOff+s.fileSize) {
+                if (s.fileSize > 0 && entryOffset >= s.fileOff && entryOffset-s.fileOff < s.fileSize) {
                     found=true; break;
                 }
             }
