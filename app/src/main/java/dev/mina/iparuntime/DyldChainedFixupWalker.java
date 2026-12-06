@@ -79,7 +79,7 @@ final class DyldChainedFixupWalker {
                 unsupported++;
                 continue;
             }
-            int pointerWidth = (pointerFormat == 3) ? 4 : 8;
+            int pointerWidth = (pointerFormat == 3 || pointerFormat == 4 || pointerFormat == 5) ? 4 : 8;
             for (int pageIndex=0; pageIndex<pageCount; pageIndex++) {
                 if (++pagesWalked > 100000L)
                     throw new IllegalArgumentException("page-chain table exceeds safety limit");
