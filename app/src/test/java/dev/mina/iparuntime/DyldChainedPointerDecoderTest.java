@@ -69,6 +69,32 @@ public class DyldChainedPointerDecoderTest {
         assertEquals(4,d.stride);
     }
 
+    @Test public void decodesArm64eSharedCacheRebase() {
+        long raw = 0x12345678L | (0x5aL << 34) | (3L << 52);
+        DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(13,raw);
+        assertTrue(d.supported);
+        assertFalse(d.bind);
+        assertFalse(d.authenticated);
+        assertEquals(0x12345678L,d.target);
+        assertEquals(0x5a,d.high8);
+        assertEquals(3,d.next);
+        assertEquals(8,d.stride);
+    }
+
+    @Test public void decodesArm64eSharedCacheAuthenticatedRebase() {
+        long raw = Long.MIN_VALUE | 0x12345678L | (0xabcdL << 34)
+                | (1L << 50) | (1L << 51) | (2L << 52);
+        DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(13,raw);
+        assertTrue(d.supported);
+        assertFalse(d.bind);
+        assertTrue(d.authenticated);
+        assertEquals(0x12345678L,d.target);
+        assertEquals(0xabcd,d.diversity);
+        assertTrue(d.addressDiversity);
+        assertEquals(1,d.key);
+        assertEquals(2,d.next);
+    }
+
     @Test public void reportsUnsupportedPointerFormatExplicitly() {
         DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(99,123L);
         assertFalse(d.supported);
