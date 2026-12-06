@@ -45,7 +45,7 @@ final class BinaryPlistReader {
     }
 
     static Map<String, Object> read(byte[] bytes) {
-        Object root = new BinaryPlistReader(bytes).object(new BinaryPlistReader(bytes).top, 0);
+        BinaryPlistReader reader = new BinaryPlistReader(bytes);\n        Object root = reader.object(reader.top, 0);
         if (!(root instanceof Map)) throw new IllegalArgumentException("Binary plist root is not a dictionary");
         @SuppressWarnings("unchecked") Map<String, Object> result = (Map<String, Object>) root;
         return result;
@@ -53,7 +53,7 @@ final class BinaryPlistReader {
 
     private Object object(int index, int depth) {
         if (index < 0 || index >= offsets.length || depth > 64) throw new IllegalArgumentException("Invalid plist object reference/depth");
-        if (cache[index] != null) return cache[index];
+        if (cache[index] != null) return cache[index] == Null.VALUE ? null : cache[index];
         if (active[index]) throw new IllegalArgumentException("Cyclic plist object graph");
         active[index] = true;
         int p = (int) offsets[index];
