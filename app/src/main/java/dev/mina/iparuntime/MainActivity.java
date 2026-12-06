@@ -138,7 +138,7 @@ public class MainActivity extends Activity {
                         Map<String, Object> meta = binary
                                 ? BinaryPlistReader.read(plistBytes)
                                 : PlistReader.readXml(new java.io.ByteArrayInputStream(plistBytes));
-                        report.append("\nInfo.plist: ").append(binary ? "Binary plist" : "XML plist").append("\\n");
+                        report.append("\nInfo.plist: ").append(binary ? "Binary plist" : "XML plist").append("\n");
                         appendField(report, meta, "CFBundleDisplayName", "نام نمایشی");
                         appendField(report, meta, "CFBundleName", "نام برنامه");
                         appendField(report, meta, "CFBundleIdentifier", "Bundle ID");
