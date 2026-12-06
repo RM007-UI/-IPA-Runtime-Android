@@ -1,32 +1,39 @@
 # IPA Runtime Android
 
-An independent Android research project for inspecting iOS IPA packages and, eventually, researching a native compatibility runtime.
+پروژهٔ پژوهشی برای بررسی بسته‌های iOS روی اندروید و توسعهٔ تدریجی اجزای لازم برای یک compatibility runtime.
 
-## Current status — alpha1
+## وضعیت فعلی — alpha 0.2
 
-- Android app with document picker for .ipa files
-- Reads IPA as ZIP and checks the conventional Payload app bundle layout
-- Reports package entries
-- GitHub Actions workflow builds a debug APK
+این نسخه هنوز **شبیه‌ساز iOS نیست** و برنامه‌های IPA را اجرا نمی‌کند.
 
-**Important:** this alpha does not execute iOS applications. Selecting or inspecting an IPA is not the same as running it. Modern Instagram and Telegram iOS builds require a substantial iOS compatibility layer that does not exist in this project yet.
+قابلیت‌های پیاده‌سازی‌شده:
+- انتخاب فایل IPA از حافظهٔ دستگاه
+- خواندن ساختار ZIP و مسیر استاندارد `Payload/*.app`
+- استخراج اطلاعات اصلی `Info.plist` در قالب XML: نام، Bundle ID، نسخه، Build، حداقل نسخهٔ iOS و فایل اجرایی
+- شناسایی سربرگ‌های Mach-O و Universal/FAT و گزارش معماری‌های موجود
+- ساخت APK آزمایشی با GitHub Actions
 
-## Build
+محدودیت‌های فعلی:
+- `Info.plist` باینری هنوز پشتیبانی نمی‌شود.
+- load commandها، زنجیرهٔ وابستگی dylib/framework، dyld، Objective-C runtime و APIهای Foundation/UIKit پیاده‌سازی نشده‌اند.
+- هیچ کد اجرایی iOS بارگذاری یا اجرا نمی‌شود؛ بنابراین Instagram و Telegram نسخهٔ iOS در این مرحله قابل اجرا نیستند.
 
-Open with Android Studio or run:
+## ساخت
+
+با Android Studio باز کنید یا از Gradle استفاده کنید:
 
 ```bash
 gradle assembleDebug
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+خروجی: `app/build/outputs/apk/debug/app-debug.apk`
 
-## Roadmap
+## مسیر توسعه
 
-1. Parse binary/XML Info.plist reliably.
-2. Parse thin/fat Mach-O headers and list ARM64 slices.
-3. Resolve load commands, dylibs, frameworks and minimum OS metadata.
-4. Build a test harness for harmless sample binaries.
-5. Research an Objective-C runtime and carefully scoped Foundation/UIKit compatibility layer.
+1. پشتیبانی کامل از binary plist
+2. parser امن Mach-O load commands و fat slices
+3. تحلیل وابستگی‌ها و نسخهٔ هدف iOS
+4. ساخت تست‌هارنس برای نمونه‌های بی‌خطر ARM64
+5. بررسی معماری loader و runtime سازگار؛ سپس لایه‌های محدود Foundation و UIKit
 
-No proprietary Apple frameworks or app binaries are bundled.
+هیچ framework اختصاصی اپل یا فایل اجرایی برنامه‌های تجاری در مخزن قرار نگرفته است.
