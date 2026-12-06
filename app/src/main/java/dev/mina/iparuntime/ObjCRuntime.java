@@ -183,6 +183,44 @@ final class ObjCRuntime {
         throw new IllegalArgumentException("unrecognized selector: " + selector);
     }
 
+    /**
+     * Invokes a parsed native Objective-C IMP through the AArch64 interpreter.
+     * Arguments follow the arm64 Darwin integer ABI: self=x0, _cmd=x1,
+     * explicit arguments begin at x2, and the return value is x0.
+     */
+    long sendNativeMessage(AArch64Cpu cpu, String className, boolean classMethod,
+                           long receiverAddress, long selectorAddress, String selector,
+                           long[] arguments, long instructionBudget) {
+        if (cpu == null || className == null || selector == null)
+            throw new IllegalArgumentException("CPU, class and selector are required");
+        ObjCClass type = classesByName.get(className);
+        while (type != null) {
+            List<ObjCMethod> methods = classMethod ? type.classMethods : type.instanceMethods;
+            for (ObjCMethod method : methods) {
+                if (selector.equals(method.selector)) {
+                    return invokeNativeImp(cpu, method, receiverAddress, selectorAddress,
+                            arguments, instructionBudget);
+                }
+            }
+            type = classesByAddress.get(type.superclassAddress);
+        }
+        throw new IllegalArgumentException("unrecognized native selector: " + className + " " + selector);
+    }
+
+    static long invokeNativeImp(AArch64Cpu cpu, ObjCMethod method, long receiverAddress,
+                                long selectorAddress, long[] arguments, long instructionBudget) {
+        if (cpu == null || method == null) throw new IllegalArgumentException("CPU and IMP metadata are required");
+        long[] args = arguments == null ? new long[0] : arguments;
+        if (args.length > 6) throw new IllegalArgumentException("at most six integer/pointer arguments are supported");
+        // Clear caller-saved argument/scratch registers, preserve x19-x29 and SP.
+        for (int i = 0; i <= 17; i++) cpu.setRegister(i, 0);
+        cpu.setRegister(0, receiverAddress);
+        cpu.setRegister(1, selectorAddress);
+        for (int i = 0; i < args.length; i++) cpu.setRegister(i + 2, args[i]);
+        cpu.setRegister(30, 0); // top-level return sentinel
+        return cpu.run(method.implementation, instructionBudget).x0;
+    }
+
     boolean respondsToSelector(String className, String selector) {
         ObjCClass type = classesByName.get(className);
         while (type != null) {
