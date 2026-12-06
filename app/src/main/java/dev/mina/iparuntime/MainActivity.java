@@ -129,24 +129,22 @@ public class MainActivity extends Activity {
                 ZipEntry plist = zip.getEntry(appRoot + "Info.plist");
                 if (plist != null) {
                     try (InputStream p = zip.getInputStream(plist)) {
-                        p.mark(8);
-                        byte[] magic = new byte[8];
-                        int read = p.read(magic);
-                        boolean binary = read >= 8 && magic[0] == 'b' && magic[1] == 'p'
-                                && magic[2] == 'l' && magic[3] == 'i' && magic[4] == 's' && magic[5] == 't';
-                        if (binary) {
-                            report.append("\nInfo.plist: فرمت باینری (خواندن این فرمت هنوز اضافه نشده)\n");
-                        } else {
-                            Map<String, Object> meta = PlistReader.readXml(zip.getInputStream(plist));
-                            appendField(report, meta, "CFBundleDisplayName", "نام نمایشی");
-                            appendField(report, meta, "CFBundleName", "نام برنامه");
-                            appendField(report, meta, "CFBundleIdentifier", "Bundle ID");
-                            appendField(report, meta, "CFBundleShortVersionString", "نسخه");
-                            appendField(report, meta, "CFBundleVersion", "Build");
-                            appendField(report, meta, "MinimumOSVersion", "حداقل iOS");
-                            appendField(report, meta, "CFBundleExecutable", "فایل اجرایی");
-                            appendField(report, meta, "UIDeviceFamily", "خانواده دستگاه");
-                        }
+                        byte[] plistBytes = readAll(p);
+                        boolean binary = plistBytes.length >= 8 && plistBytes[0] == 'b'
+                                && plistBytes[1] == 'p' && plistBytes[2] == 'l'
+                                && plistBytes[3] == 'i' && plistBytes[4] == 's' && plistBytes[5] == 't';
+                        Map<String, Object> meta = binary
+                                ? BinaryPlistReader.read(plistBytes)
+                                : PlistReader.readXml(new java.io.ByteArrayInputStream(plistBytes));
+                        report.append("\\nInfo.plist: ").append(binary ? "Binary plist" : "XML plist").append("\\n");
+                        appendField(report, meta, "CFBundleDisplayName", "نام نمایشی");
+                        appendField(report, meta, "CFBundleName", "نام برنامه");
+                        appendField(report, meta, "CFBundleIdentifier", "Bundle ID");
+                        appendField(report, meta, "CFBundleShortVersionString", "نسخه");
+                        appendField(report, meta, "CFBundleVersion", "Build");
+                        appendField(report, meta, "MinimumOSVersion", "حداقل iOS");
+                        appendField(report, meta, "CFBundleExecutable", "فایل اجرایی");
+                        appendField(report, meta, "UIDeviceFamily", "خانواده دستگاه");
                     } catch (Exception ex) {
                         report.append("خطا در تفسیر Info.plist: ").append(ex.getMessage()).append("\n");
                     }
@@ -164,6 +162,14 @@ public class MainActivity extends Activity {
         report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ Info.plist باینری و dyld/Objective-C/UIKit هنوز پشتیبانی نمی‌شوند.");
         temp.delete();
         return report.toString();
+    }
+
+    private static byte[] readAll(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        return out.toByteArray();
     }
 
     private static void appendField(StringBuilder out, Map<String, Object> map, String key, String label) {
