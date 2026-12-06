@@ -22,6 +22,7 @@ final class DyldChainedFixupsReader {
         long symbolsOffset = u32(b,12), importsCount = u32(b,16);
         long importsFormat = u32(b,20), symbolsFormat = u32(b,24);
         if (version != 0) throw new IllegalArgumentException("unsupported fixups version " + version);
+        if (startsOffset < 28) throw new IllegalArgumentException("starts table overlaps fixups header");
         require(b, startsOffset, 4);
         if (importsCount > 100000) throw new IllegalArgumentException("too many imports");
         int recordSize;
@@ -55,6 +56,8 @@ final class DyldChainedFixupsReader {
             long segmentOffset = u64(b,(int)info+8);
             long maxValidPointer = u32(b,(int)info+16);
             int pageCount = u16(b,(int)info+20);
+            if (pageSize < 4096 || (pageSize & (pageSize - 1)) != 0)
+                throw new IllegalArgumentException("invalid chained-fixups page size");
             if (22L + pageCount*2L > size) throw new IllegalArgumentException("page-start array exceeds segment record");
             int multi = 0;
             for (int p=0;p<pageCount;p++) {
