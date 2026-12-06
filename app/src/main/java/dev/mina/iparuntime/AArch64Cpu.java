@@ -453,7 +453,7 @@ final class AArch64Cpu {
     }
 
     private boolean executeLoadStoreUnscaled(int insn) {
-        if ((insn & 0x3b200c00) != 0x38000000) return false;
+        if ((insn & 0x3b200000) != 0x38000000) return false;
         int bytes = 1 << ((insn >>> 30) & 3);
         int opc = (insn >>> 22) & 3;
         int mode = (insn >>> 10) & 3;
