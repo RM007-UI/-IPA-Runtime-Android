@@ -16,11 +16,18 @@ final class AArch64Cpu {
     interface Memory {
         long read(long address, int width);
         void write(long address, int width, long value);
+        Vector128 read128(long address);
+        void write128(long address, Vector128 value);
         int fetch32(long address);
     }
 
     interface HostCalls {
         long handleSvc(AArch64Cpu cpu, int immediate);
+    }
+
+    static final class Vector128 {
+        final long low, high;
+        Vector128(long low, long high) { this.low = low; this.high = high; }
     }
 
     static final class RunResult {
@@ -40,6 +47,8 @@ final class AArch64Cpu {
     final Memory memory;
     private final HostCalls hostCalls;
     private final long[] x = new long[31];
+    private final long[] vectorLow = new long[32];
+    private final long[] vectorHigh = new long[32];
     private long sp;
     private long pc;
     private long instructions;
@@ -75,6 +84,14 @@ final class AArch64Cpu {
     void setRegister(int index, long value) {
         checkRegister(index);
         x[index] = value;
+    }
+
+    long vectorLow(int index) { checkVector(index); return vectorLow[index]; }
+    long vectorHigh(int index) { checkVector(index); return vectorHigh[index]; }
+    void setVectorRegister(int index, long low, long high) {
+        checkVector(index);
+        vectorLow[index] = low;
+        vectorHigh[index] = high;
     }
 
     long stackPointer() { return sp; }
@@ -132,6 +149,8 @@ final class AArch64Cpu {
         if (executeConditionalSelect(instruction)) return true;
         if (executeMultiplyAdd(instruction)) return true;
         if (executeDivide(instruction)) return true;
+        if (executeVectorInteger(instruction)) return true;
+        if (executeVectorLoadStore(instruction)) return true;
         if (executeSystemRegister(instruction)) return true;
         if (executeLoadStoreUnsigned(instruction)) return true;
         if (executeLoadStoreUnscaled(instruction)) return true;
@@ -572,6 +591,84 @@ final class AArch64Cpu {
         return false;
     }
 
+    private boolean executeVectorLoadStore(int insn) {
+        int operation = insn & 0xffc00000;
+        boolean load;
+        if (operation == 0x3dc00000) load = true;       // LDR Q
+        else if (operation == 0x3d800000) load = false; // STR Q
+        else return false;
+        int rn = (insn >>> 5) & 31;
+        int vt = insn & 31;
+        long offset = ((insn >>> 10) & 0xfffL) * 16L;
+        long address = addAddress(readReg(rn, 64, true), offset);
+        if (load) {
+            Vector128 value = memory.read128(address);
+            vectorLow[vt] = value.low;
+            vectorHigh[vt] = value.high;
+        } else {
+            memory.write128(address, new Vector128(vectorLow[vt], vectorHigh[vt]));
+        }
+        return true;
+    }
+
+    private boolean executeVectorInteger(int insn) {
+        int operation = insn & 0xbf20fc00;
+        boolean add = operation == 0x0e208400;
+        boolean and = operation == 0x0e201c00;
+        boolean orr = operation == 0x0ea01c00;
+        boolean eor = operation == 0x2e201c00;
+        if (!add && !and && !orr && !eor) return false;
+
+        boolean q = ((insn >>> 30) & 1) != 0;
+        int width = q ? 128 : 64;
+        int sizeCode = (insn >>> 22) & 3;
+        int laneBits = 8 << sizeCode;
+        if (laneBits > width) throw fault("SIMD lane width exceeds vector width");
+        int laneCount = width / laneBits;
+        int rn = (insn >>> 5) & 31;
+        int rm = (insn >>> 16) & 31;
+        int rd = insn & 31;
+        long outLow = 0, outHigh = 0;
+
+        if (and || orr || eor) {
+            long low = and ? vectorLow[rn] & vectorLow[rm]
+                    : orr ? vectorLow[rn] | vectorLow[rm]
+                    : vectorLow[rn] ^ vectorLow[rm];
+            outLow = low;
+            if (q) {
+                long high = and ? vectorHigh[rn] & vectorHigh[rm]
+                        : orr ? vectorHigh[rn] | vectorHigh[rm]
+                        : vectorHigh[rn] ^ vectorHigh[rm];
+                outHigh = high;
+            }
+        } else {
+            for (int lane = 0; lane < laneCount; lane++) {
+                long left = readLane(rn, lane, laneBits);
+                long right = readLane(rm, lane, laneBits);
+                long value = left + right;
+                if (laneBits < 64) value &= (1L << laneBits) - 1L;
+                if (lane * laneBits < 64) {
+                    int shift = (lane * laneBits) & 63;
+                    outLow |= value << shift;
+                } else {
+                    int shift = (lane * laneBits) & 63;
+                    outHigh |= value << shift;
+                }
+            }
+        }
+        vectorLow[rd] = outLow;
+        vectorHigh[rd] = q ? outHigh : 0;
+        return true;
+    }
+
+    private long readLane(int register, int lane, int laneBits) {
+        int bitOffset = lane * laneBits;
+        long source = bitOffset < 64 ? vectorLow[register] : vectorHigh[register];
+        int shift = bitOffset & 63;
+        long value = source >>> shift;
+        return laneBits == 64 ? value : value & ((1L << laneBits) - 1L);
+    }
+
     private boolean executeSvc(int insn) {
         if ((insn & 0xffe0001f) != 0xd4000001) return false;
         int immediate = (insn >>> 5) & 0xffff;
@@ -672,6 +769,10 @@ final class AArch64Cpu {
         return new IllegalStateException(message + " at PC=0x" + Long.toHexString(pc - 4));
     }
 
+    private static void checkVector(int index) {
+        if (index < 0 || index >= 32) throw new IllegalArgumentException("vector register index must be v0-v31");
+    }
+
     private static void checkRegister(int index) {
         if (index < 0 || index >= 31) throw new IllegalArgumentException("register index must be x0-x30");
     }
@@ -704,11 +805,36 @@ final class AArch64Cpu {
             for (int i = 0; i < width; i++) writeByte(area, i, (byte) (value >>> (8 * i)));
         }
 
+        @Override public Vector128 read128(long address) {
+            Area area = area(address, 16);
+            if (area.segment != null && (area.segment.initProt & 1) == 0)
+                throw new IllegalStateException("read from unreadable Mach-O segment " + area.segment.name);
+            return new Vector128(readLong(area.bytes, area.offset), readLong(area.bytes, area.offset + 8));
+        }
+
+        @Override public void write128(long address, Vector128 value) {
+            Area area = area(address, 16);
+            if (area.segment != null && (area.segment.initProt & 2) == 0)
+                throw new IllegalStateException("write to non-writable Mach-O segment " + area.segment.name);
+            writeLong(area.bytes, area.offset, value.low);
+            writeLong(area.bytes, area.offset + 8, value.high);
+        }
+
         @Override public int fetch32(long address) {
             Area area = area(address, 4);
             if (area.segment != null && (area.segment.initProt & 4) == 0)
                 throw new IllegalStateException("instruction fetch from non-executable segment " + area.segment.name);
             return (int) read(address, 4);
+        }
+
+        private static long readLong(byte[] bytes, int offset) {
+            long value = 0;
+            for (int i = 7; i >= 0; i--) value = (value << 8) | (bytes[offset + i] & 255L);
+            return value;
+        }
+
+        private static void writeLong(byte[] bytes, int offset, long value) {
+            for (int i = 0; i < 8; i++) bytes[offset + i] = (byte) (value >>> (i * 8));
         }
 
         private int readByte(long address) {
