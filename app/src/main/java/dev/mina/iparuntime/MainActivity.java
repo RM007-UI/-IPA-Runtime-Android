@@ -15,6 +15,7 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -38,7 +39,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("تحلیل ساختار IPA و معماری اجرایی iOS");
+        subtitle.setText("تحلیل بسته‌های iOS و معماری Mach-O");
         subtitle.setTextColor(0xFFB8C3D9);
         subtitle.setTextSize(15);
         subtitle.setPadding(0, 8, 0, 24);
@@ -58,7 +59,7 @@ public class MainActivity extends Activity {
         output = new TextView(this);
         output.setTextColor(0xFFE7ECF5);
         output.setTextSize(14);
-        output.setText("یک فایل IPA انتخاب کن.\n\nاین نسخه بسته را بررسی می‌کند و معماری Mach-O را تشخیص می‌دهد؛ اجرای برنامه‌های iOS هنوز پیاده‌سازی نشده است.");
+        output.setText("فایل IPA را انتخاب کن تا اطلاعات برنامه، شناسه بسته، نسخه، حداقل نسخه iOS و معماری فایل اجرایی بررسی شود.");
         output.setPadding(0, 24, 0, 0);
         scroll.addView(output);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -69,7 +70,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != PICK_IPA || resultCode != RESULT_OK || data == null) return;
         Uri uri = data.getData();
-        output.setText("در حال بررسی بسته...");
+        output.setText("در حال تحلیل IPA...");
         new Thread(() -> {
             String report;
             try { report = inspect(uri); }
@@ -104,10 +105,9 @@ public class MainActivity extends Activity {
                 String name = e.getName();
                 if (name.startsWith("Payload/") && name.endsWith(".app/Info.plist"))
                     appRoot = name.substring(0, name.length() - "Info.plist".length());
-                if (entries.size() < 25) entries.add(name);
+                if (entries.size() < 20) entries.add(name);
 
-                // Inspect only a small prefix; never load an entire embedded executable.
-                if (name.startsWith("Payload/") && binaries.size() < 40) {
+                if (name.startsWith("Payload/") && binaries.size() < 50) {
                     try (InputStream bin = zip.getInputStream(e)) {
                         byte[] head = new byte[4096];
                         int got = bin.read(head);
@@ -117,25 +117,57 @@ public class MainActivity extends Activity {
                             String info = MachOInspector.describe(exact);
                             if (info != null) binaries.add(name + "\n    " + info);
                         }
-                    } catch (Exception ignored) { /* Continue scanning other package entries. */ }
+                    } catch (Exception ignored) { }
+                }
+            }
+
+            report.append("تعداد فایل‌ها: ").append(fileCount).append("\n");
+            if (appRoot == null) {
+                report.append("\nساختار استاندارد Payload/*.app/Info.plist پیدا نشد.\n");
+            } else {
+                report.append("مسیر اپ: ").append(appRoot).append("\n");
+                ZipEntry plist = zip.getEntry(appRoot + "Info.plist");
+                if (plist != null) {
+                    try (InputStream p = zip.getInputStream(plist)) {
+                        p.mark(8);
+                        byte[] magic = new byte[8];
+                        int read = p.read(magic);
+                        boolean binary = read >= 8 && magic[0] == 'b' && magic[1] == 'p'
+                                && magic[2] == 'l' && magic[3] == 'i' && magic[4] == 's' && magic[5] == 't';
+                        if (binary) {
+                            report.append("\nInfo.plist: فرمت باینری (خواندن این فرمت هنوز اضافه نشده)\n");
+                        } else {
+                            Map<String, Object> meta = PlistReader.readXml(zip.getInputStream(plist));
+                            appendField(report, meta, "CFBundleDisplayName", "نام نمایشی");
+                            appendField(report, meta, "CFBundleName", "نام برنامه");
+                            appendField(report, meta, "CFBundleIdentifier", "Bundle ID");
+                            appendField(report, meta, "CFBundleShortVersionString", "نسخه");
+                            appendField(report, meta, "CFBundleVersion", "Build");
+                            appendField(report, meta, "MinimumOSVersion", "حداقل iOS");
+                            appendField(report, meta, "CFBundleExecutable", "فایل اجرایی");
+                            appendField(report, meta, "UIDeviceFamily", "خانواده دستگاه");
+                        }
+                    } catch (Exception ex) {
+                        report.append("خطا در تفسیر Info.plist: ").append(ex.getMessage()).append("\n");
+                    }
                 }
             }
         }
 
-        if (appRoot == null) report.append("هشدار: مسیر استاندارد Payload/*.app/Info.plist پیدا نشد.\n");
-        else report.append("بستهٔ اپلیکیشن: ").append(appRoot).append("\n");
-        report.append("تعداد فایل‌ها: ").append(fileCount).append("\n");
-
-        report.append("\nفایل‌های اجرایی Mach-O شناسایی‌شده: ").append(binaries.size()).append("\n");
-        if (binaries.isEmpty()) report.append("هیچ سربرگ Mach-O در ورودی‌های بررسی‌شده پیدا نشد.\n");
+        report.append("\nMach-O های شناسایی‌شده: ").append(binaries.size()).append("\n");
+        if (binaries.isEmpty()) report.append("سربرگ Mach-O در ورودی‌های بررسی‌شده پیدا نشد.\n");
         for (String binary : binaries) report.append(" • ").append(binary).append("\n");
 
         report.append("\nنمونه فایل‌های بسته:\n");
         for (String entry : entries) report.append(" • ").append(entry).append("\n");
-        report.append("\nنتیجه: ساختار ZIP و سربرگ‌های Mach-O بررسی شدند.\n");
-        report.append("محدودیت فعلی: Info.plist هنوز تفسیر نمی‌شود و هیچ کد iOS اجرا نمی‌شود.\n");
-        report.append("گام بعدی: parser کامل Info.plist، load commandها و وابستگی‌های framework.");
+        report.append("\nوضعیت: تحلیل ZIP، XML Info.plist و سربرگ Mach-O انجام شد.\n");
+        report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ Info.plist باینری و dyld/Objective-C/UIKit هنوز پشتیبانی نمی‌شوند.");
         temp.delete();
         return report.toString();
+    }
+
+    private static void appendField(StringBuilder out, Map<String, Object> map, String key, String label) {
+        Object value = map.get(key);
+        if (value != null) out.append(label).append(": ").append(value).append("\n");
     }
 }
