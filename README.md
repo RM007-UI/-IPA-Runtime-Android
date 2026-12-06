@@ -2,7 +2,7 @@
 
 Independent Android research project for inspecting iOS IPA bundles and developing the foundations of an Android-side compatibility runtime.
 
-## Current status — alpha 0.8 (read-only chained-pointer walk)
+## Current status — alpha 0.9 (read-only chained-pointer and import-symbol analysis)
 
 **This is not yet an iOS emulator and does not execute IPA applications.** The APK inspects app bundles, validates selected ARM64 Mach-O metadata, and performs a bounded, read-only walk of supported chained-pointer pages. It does not map executable memory or apply relocations.
 
@@ -14,7 +14,7 @@ Independent Android research project for inspecting iOS IPA bundles and developi
 - Load-command parsing for dylibs, RPATHs, segments, entry points, symbols, code-signature and encryption metadata.
 - Platform, minimum iOS version, SDK version, UUID and dyld metadata.
 - Chained-fixups data-range discovery in thin and FAT ARM64 Mach-O files.
-- Chained-fixups header, starts-in-image, starts-in-segment, page-start and import-table validation.
+- Chained-fixups header, starts-in-image, starts-in-segment, page-start and import-table validation.\n- Maps bind ordinals to imported symbol names, library ordinals, weak/strong flags and addends for supported import-table formats.
 - Bitfield decoding for common chained pointer formats, including ARM64E/userland, PTR_64, PTR_64_OFFSET, PTR_32, PTR_32_CACHE and PTR_32_FIRMWARE.
 - Bounded read-only chain walking for the first embedded ARM64 Mach-O executable up to 64 MiB:
   - scans page starts and multi-start chain entries
@@ -27,7 +27,7 @@ Independent Android research project for inspecting iOS IPA bundles and developi
   - validate segment file/virtual ranges and page offsets
   - detect overlapping virtual segments and invalid entry-point placement
   - report segment read/write/execute permissions
-- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks, pointer formats (including 32-bit cache/firmware) and page-chain walking.
+- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks, pointer formats (including 32-bit cache/firmware), page-chain walking and bind-to-symbol mapping.
 - GitHub Actions builds and uploads a debug APK.
 
 ### Not implemented yet
