@@ -34,6 +34,7 @@ public class DyldChainedFixupsReaderTest {
         assertTrue(result,result.contains("Segments in starts table: 1"));
         assertTrue(result,result.contains("ARM64E_OFFSET"));
         assertTrue(result,result.contains("pageSize=16384"));
+        assertTrue(result,result.contains("word decoder=available"));
     }
 
     @Test public void rejectsTruncatedFixupsBlob() {
