@@ -126,12 +126,12 @@ final class DyldChainedFixupsReader {
             case 5:return "PTR_32_FIRMWARE";
             case 6:return "PTR_64_OFFSET";
             case 7:return "ARM64E_OFFSET";
-            case 8:return "ARM64E_KERNEL";
-            case 9:return "PTR_64_KERNEL_CACHE";
-            case 10:return "ARM64E_USERLAND";
-            case 11:return "ARM64E_FIRMWARE";
-            case 12:return "X86_64_KERNEL_CACHE";
-            case 13:return "ARM64E_USERLAND24";
+            case 8:return "PTR_64_KERNEL_CACHE";
+            case 9:return "ARM64E_USERLAND";
+            case 10:return "ARM64E_FIRMWARE";
+            case 11:return "X86_64_KERNEL_CACHE";
+            case 12:return "ARM64E_USERLAND24";
+            case 13:return "ARM64E_SHARED_CACHE";
             default:return "unknown(" + f + ")";
         }
     }
