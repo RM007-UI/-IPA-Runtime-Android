@@ -123,7 +123,7 @@ final class MachOLoadPlan {
             if(read32(b,p,little)!=0x0100000c) continue;
             long off=fat64?u64(b,p+8,little):u32(b,p+8,little);
             long size=fat64?u64(b,p+16,little):u32(b,p+12,little);
-            if(off<0 || size<32 || off+size>b.length) return null;
+            if(off<0 || size<32 || off>b.length || size>b.length-off) return null;
             int base=(int)off;
             int ml=u32le(b,base), mb=u32be(b,base);
             boolean sliceLittle=ml==0xfeedfacf;
