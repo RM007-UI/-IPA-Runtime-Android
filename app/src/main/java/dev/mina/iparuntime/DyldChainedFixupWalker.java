@@ -213,6 +213,17 @@ final class DyldChainedFixupWalker {
     private static int read32(byte[] b,int p,boolean little){return (int)u32(b,p,little);}
     private static int u32le(byte[] b,int p){return (int)u32(b,p,true);}
     private static int u32be(byte[] b,int p){return (int)u32(b,p,false);}
+    private static long u32(byte[] b,int p) { return u32(b,p,true); }
+    private static long u64(byte[] b,int p,boolean little) {
+        require(b,p,8);
+        long v=0;
+        if (little) {
+            for (int i=7;i>=0;i--) v=(v<<8)|(b[p+i]&255L);
+        } else {
+            for (int i=0;i<8;i++) v=(v<<8)|(b[p+i]&255L);
+        }
+        return v;
+    }
     private static long u32(byte[] b,int p,boolean little) {
         require(b,p,4);
         if(little)return(b[p]&255L)|((b[p+1]&255L)<<8)|((b[p+2]&255L)<<16)|((b[p+3]&255L)<<24);
