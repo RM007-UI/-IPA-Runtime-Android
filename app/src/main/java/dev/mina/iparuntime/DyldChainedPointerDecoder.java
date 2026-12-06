@@ -22,6 +22,18 @@ final class DyldChainedPointerDecoder {
                 }
                 break;
 
+            case 4: // DYLD_CHAINED_PTR_32_CACHE
+                d.stride = 4;
+                d.next = (int)((raw >>> 30) & 0x3);
+                d.target = raw & 0x3fffffffL;
+                break;
+
+            case 5: // DYLD_CHAINED_PTR_32_FIRMWARE
+                d.stride = 4;
+                d.next = (int)((raw >>> 26) & 0x3f);
+                d.target = raw & 0x3ffffffL;
+                break;
+
             case 3: // DYLD_CHAINED_PTR_32
                 d.stride = 4;
                 d.bind = ((raw >>> 31) & 1) != 0;
