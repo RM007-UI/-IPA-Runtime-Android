@@ -2,7 +2,7 @@
 
 Android research project building a constrained iOS binary-compatibility runtime. The current build is an early prototype, not a general IPA emulator.
 
-## Current status — alpha 0.17 (synthetic libSystem and C runtime stubs)
+## Current status — alpha 0.18 (native Objective-C object allocation)
 
 **Instagram and Telegram iOS IPAs do not run yet.** The project now links a limited graph of Mach-O images, maps them into one AArch64 address space and can invoke a small tested subset of exported native code.
 
@@ -39,7 +39,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 
 #### Unified runtime and Objective-C
 - `AArch64Runtime` coordinates DyldLinker, the shared CPU address space, exports and Objective-C metadata.
-- Objective-C class list and classic/relative method metadata readers.
+- Objective-C class list and classic/relative method metadata readers.\n- Native object allocation/deallocation using parsed `instanceSize`, an `isa` class pointer and the emulated Darwin heap.\n- Native-object selector dispatch resolves `isa`, searches class/superclass methods and can invoke registered bridge methods or supported ARM64 IMPs.
 - Selector lookup and bridge dispatch.
 - Native IMP call bridge through the AArch64 CPU using the Darwin integer ABI (self=x0, _cmd=x1, arguments from x2, result in x0), for instructions supported by the interpreter.
 - Android-backed UIView, UILabel and UIButton subset.
@@ -49,7 +49,7 @@ Android research project building a constrained iOS binary-compatibility runtime
 - No complete AArch64 ISA, NEON, crypto/SHA/AES, FP edge cases, SVE or JIT.
 - The synthetic libSystem covers only a small C memory/string subset; no complete Apple libSystem, file-backed mmap, partial unmap/protection, file I/O, sockets, thread scheduler, TLS, signals or full process model.
 - No complete dyld shared cache, pointer authentication or legacy rebase/bind opcode streams; two-phase mapping covers ordinary dependency cycles but not every dyld initialization/closure behavior.
-- No complete Objective-C semantics: ARC edge cases, blocks, categories/protocol semantics and full runtime APIs remain incomplete.
+- Objective-C remains partial: pointer-isa objects only, no ARC retain/release semantics, blocks, categories/protocol realization, tagged pointers or complete runtime API.
 - No Foundation/CoreFoundation, CoreGraphics, UIKit view controllers, Auto Layout, event loop or broad UIKit coverage.
 - No complete app sandbox, keychain, entitlements, notifications, media or lifecycle services.
 - No end-to-end third-party IPA launch test. Commercial apps remain unsupported.

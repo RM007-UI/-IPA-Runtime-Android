@@ -162,6 +162,88 @@ final class ObjCRuntime {
         bridgeMethods.put(methodKey(className, selector), implementation);
     }
 
+    private long nextHostClassAddress = 0x00005f0000000000L;
+
+    ObjCClass registerHostClass(String name,String superclassName,int instanceSize) {
+        if (name == null || name.isEmpty() || instanceSize < 16 || instanceSize > 1024*1024)
+            throw new IllegalArgumentException("invalid host Objective-C class definition");
+        ObjCClass existing = classesByName.get(name);
+        if (existing != null) return existing;
+        ObjCClass parent = superclassName == null ? null : classesByName.get(superclassName);
+        if (superclassName != null && parent == null)
+            throw new IllegalArgumentException("host superclass is not registered: " + superclassName);
+        long address = nextHostClassAddress;
+        nextHostClassAddress += 0x1000;
+        ObjCClass type = new ObjCClass(address,0,parent == null ? 0 : parent.address,name,
+                0,0,instanceSize,Collections.<ObjCMethod>emptyList(),
+                Collections.<ObjCMethod>emptyList());
+        classesByAddress.put(address,type);
+        classesByName.put(name,type);
+        return type;
+    }
+
+    long allocNative(AArch64Cpu cpu,DarwinRuntimeEnvironment environment,String className) {
+        if (cpu == null || environment == null) throw new IllegalArgumentException("CPU and Darwin heap are required");
+        ObjCClass type = classesByName.get(className);
+        if (type == null) throw new IllegalArgumentException("Objective-C class not found: " + className);
+        int size = Math.max(16,type.instanceSize);
+        if (size > 1024*1024) throw new IllegalArgumentException("Objective-C instance exceeds 1 MiB allocation limit");
+        long address = environment.malloc(cpu,size);
+        if (address == 0) throw new OutOfMemoryError("unable to allocate Objective-C instance of " + className);
+        try {
+            environment.zeroMemory(cpu,address,size);
+            cpu.memory.write(address,8,type.address); // pointer-isa representation in this prototype ABI
+            return address;
+        } catch (RuntimeException ex) {
+            environment.free(address);
+            throw ex;
+        }
+    }
+
+    void deallocNative(DarwinRuntimeEnvironment environment,long objectAddress) {
+        if (environment == null) throw new IllegalArgumentException("Darwin heap is required");
+        if (objectAddress == 0) return;
+        environment.free(objectAddress);
+    }
+
+    ObjCClass classForNativeObject(AArch64Cpu cpu,long objectAddress) {
+        if (cpu == null || objectAddress == 0) throw new IllegalArgumentException("CPU and object address are required");
+        long isa = cpu.memory.read(objectAddress,8);
+        ObjCClass type = classesByAddress.get(isa);
+        if (type == null) throw new IllegalArgumentException("object isa does not identify a registered class");
+        return type;
+    }
+
+    long sendNativeObjectMessage(AArch64Cpu cpu,long receiverAddress,long selectorAddress,
+                                 String selector,long[] arguments,long instructionBudget) {
+        if (cpu == null || selector == null) throw new IllegalArgumentException("CPU and selector are required");
+        ObjCClass type = classForNativeObject(cpu,receiverAddress);
+        RuntimeObject receiver = new RuntimeObject(type,receiverAddress);
+        long[] args = arguments == null ? new long[0] : arguments;
+        while (type != null) {
+            BridgeMethod bridge = bridgeMethods.get(methodKey(type.name,selector));
+            if (bridge != null) {
+                Object result = bridge.invoke(receiver,boxArguments(args));
+                if (result == null) return 0;
+                if (result instanceof Number) return ((Number)result).longValue();
+                throw new UnsupportedOperationException("native bridge result is not an integer/pointer value");
+            }
+            for (ObjCMethod method : type.instanceMethods) {
+                if (selector.equals(method.selector))
+                    return invokeNativeImp(cpu,method,receiverAddress,selectorAddress,args,instructionBudget);
+            }
+            type = classesByAddress.get(type.superclassAddress);
+            receiver = new RuntimeObject(type,receiverAddress);
+        }
+        throw new IllegalArgumentException("unrecognized native Objective-C selector: " + selector);
+    }
+
+    private static Object[] boxArguments(long[] args) {
+        Object[] result = new Object[args.length];
+        for (int i=0;i<args.length;i++) result[i]=Long.valueOf(args[i]);
+        return result;
+    }
+
     RuntimeObject alloc(String className) {
         ObjCClass type = classesByName.get(className);
         if (type == null) throw new IllegalArgumentException("Objective-C class not found: " + className);
@@ -292,7 +374,14 @@ final class ObjCRuntime {
     static final class RuntimeObject {
         final ObjCClass type;
         private final Map<String, Object> values = new LinkedHashMap<>();
-        RuntimeObject(ObjCClass type) { this.type = type; }
+        final long nativeAddress;
+        RuntimeObject(ObjCClass type) { this(type,0); }
+        RuntimeObject(ObjCClass type,long nativeAddress) {
+            if (type == null) throw new IllegalArgumentException("Objective-C class is required");
+            this.type = type;
+            this.nativeAddress = nativeAddress;
+        }
+        long nativeAddress() { return nativeAddress; }
         String className() { return type.name; }
         void setValue(String key, Object value) { values.put(key, value); }
         Object value(String key) { return values.get(key); }

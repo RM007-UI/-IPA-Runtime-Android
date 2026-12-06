@@ -65,6 +65,27 @@ final class AArch64Runtime {
         return cpu.run(address, instructionBudget).x0;
     }
 
+    long allocObjectiveCObject(String className) {
+        ensureLoaded();
+        if (!(hostCalls instanceof DarwinRuntimeEnvironment))
+            throw new IllegalStateException("native Objective-C allocation requires Darwin heap support");
+        return objc.allocNative(cpu,(DarwinRuntimeEnvironment)hostCalls,className);
+    }
+
+    void deallocObjectiveCObject(long objectAddress) {
+        ensureLoaded();
+        if (!(hostCalls instanceof DarwinRuntimeEnvironment))
+            throw new IllegalStateException("native Objective-C deallocation requires Darwin heap support");
+        objc.deallocNative((DarwinRuntimeEnvironment)hostCalls,objectAddress);
+    }
+
+    long sendNativeObjectiveCMessage(long receiverAddress,long selectorAddress,String selector,
+                                     long[] arguments,long instructionBudget) {
+        ensureLoaded();
+        return objc.sendNativeObjectMessage(cpu,receiverAddress,selectorAddress,selector,
+                arguments,instructionBudget);
+    }
+
     long sendObjectiveCMessage(String className, boolean classMethod,
                                long receiverAddress, long selectorAddress, String selector,
                                long[] arguments, long instructionBudget) {

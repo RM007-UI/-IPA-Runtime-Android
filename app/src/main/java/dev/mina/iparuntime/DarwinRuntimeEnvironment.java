@@ -74,6 +74,11 @@ final class DarwinRuntimeEnvironment implements DyldLinker.LibraryProvider, AArc
 
     boolean aborted() { return aborted; }
 
+    long malloc(AArch64Cpu cpu,long size) { return heap.malloc(cpu,size); }
+    void free(long address) { heap.free(address); }
+    long allocationSize(long address) { return heap.allocationSize(address); }
+    void zeroMemory(AArch64Cpu cpu,long address,long size) { fill(cpu,address,0,size); }
+
     private long calloc(AArch64Cpu cpu,long count,long size) {
         if (count < 0 || size < 0 || (count != 0 && size > MAX_COPY / count)) return 0;
         long total=count*size;
