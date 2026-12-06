@@ -182,7 +182,7 @@ final class MachOInspector {
             long size = fat64 ? u64(b, p + 16, littleEndian) : u32(b, p + 12, littleEndian);
             out.append("\n  • ").append(cpuName(cpu)).append(" @ ").append(offset)
                     .append(" (").append(size).append(" bytes)");
-            if (offset >= 0 && size >= 4 && offset + size <= b.length) {
+            if (offset >= 0 && size >= 4 && offset <= b.length && size <= b.length - offset) {
                 int slice = (int) offset;
                 if (offset + 4 > b.length) {
                     out.append(" — slice header unavailable");
