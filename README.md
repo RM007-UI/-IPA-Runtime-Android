@@ -2,9 +2,9 @@
 
 Android research project building a constrained iOS binary-compatibility runtime. The current build is an early prototype, not a general IPA emulator.
 
-## Current status — alpha 0.12 (AArch64 interpreter prototype)
+## Current status — alpha 0.13 (multi-image dyld + AArch64 runtime session)
 
-**Instagram and Telegram iOS IPAs do not run yet.** The project has a Mach-O loader prototype, an instruction interpreter for a bounded AArch64 subset, Objective-C metadata parsing/IMP bridge plumbing, and a small Android-backed UIKit subset. Native app launch still needs a much broader CPU/OS/framework implementation.
+**Instagram and Telegram iOS IPAs do not run yet.** The project now links a limited graph of Mach-O images, maps them into one AArch64 address space and can invoke a small tested subset of exported native code.
 
 ### Implemented
 
@@ -16,6 +16,13 @@ Android research project building a constrained iOS binary-compatibility runtime
 - Explicit symbol resolver interface; unresolved strong imports are rejected.
 - Unsupported authenticated/PAC and shared-cache pointer types fail closed.
 
+#### dyld-style linker
+- Loads an executable and its dependent dylib images through an explicit library provider.
+- Resolves self, positive dependency ordinals, main-executable, flat and weak lookup forms.
+- Resolves exported symbols and follows export-trie re-exports.
+- Applies import binds against the resolved export address.
+- Exposes the loaded image graph; cyclic dependencies encountered during one-pass fixup are explicitly rejected.
+
 #### AArch64 CPU interpreter
 - X0–X30, SP, PC and NZCV flag state.
 - MOVN/MOVZ/MOVK; ADD/SUB immediate and shifted-register forms.
@@ -24,11 +31,14 @@ Android research project building a constrained iOS binary-compatibility runtime
 - B/BL, B.cond, CBZ/CBNZ, TBZ/TBNZ, BR/BLR/RET.
 - Unsigned-offset, unscaled, register-offset and pair load/store paths.
 - SVC host-call hook, NZCV MRS/MSR, selected barrier/BTI hints.
-- Instruction budget, mapped-memory bounds and segment read/write/execute checks.
+- Scalar FP FMOV, FADD, FSUB, FMUL, FDIV and S/D memory transfers.
+- V0–V31 128-bit register storage, Q load/store and selected NEON integer add/AND/ORR/EOR operations.
+- Multi-image address-space fetch/read/write, stack memory, instruction budget and segment permission checks.
 - Unsupported instructions trap with their PC and opcode; they are not silently skipped.
-- A bounded stack is provided for loaded-image CPU instances.
+- This is an interpreter, not a JIT, and its ISA coverage is still incomplete.
 
-#### Objective-C and UIKit prototypes
+#### Unified runtime and Objective-C
+- `AArch64Runtime` coordinates DyldLinker, the shared CPU address space, exports and Objective-C metadata.
 - Objective-C class list and classic/relative method metadata readers.
 - Selector lookup and bridge dispatch.
 - Native IMP call bridge through the AArch64 CPU using the Darwin integer ABI (self=x0, _cmd=x1, arguments from x2, result in x0), for instructions supported by the interpreter.
@@ -36,10 +46,10 @@ Android research project building a constrained iOS binary-compatibility runtime
 
 ### Major gaps
 
-- This is an interpreter, not a JIT; its instruction coverage is far below the AArch64 ISA and has no NEON/SIMD implementation yet.
-- No Darwin syscall/libSystem implementation, thread scheduler, TLS, signals or process model.
-- No complete dyld dependency graph, shared cache, legacy rebase/bind opcode streams or pointer authentication.
-- No complete Objective-C runtime: ARC edge cases, blocks, categories/protocol semantics and full runtime APIs remain incomplete.
+- No complete AArch64 ISA, NEON, crypto/SHA/AES, FP edge cases, SVE or JIT.
+- No Darwin/libSystem syscall implementation, thread scheduler, TLS, signals or process model.
+- No complete dyld shared cache, pointer authentication, legacy rebase/bind opcode streams or two-phase cyclic dependency linking.
+- No complete Objective-C semantics: ARC edge cases, blocks, categories/protocol semantics and full runtime APIs remain incomplete.
 - No Foundation/CoreFoundation, CoreGraphics, UIKit view controllers, Auto Layout, event loop or broad UIKit coverage.
 - No complete app sandbox, keychain, entitlements, notifications, media or lifecycle services.
 - No end-to-end third-party IPA launch test. Commercial apps remain unsupported.
@@ -55,13 +65,12 @@ gradle --no-daemon assembleDebug
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-Unit tests include synthetic Mach-O, dyld fixup, Objective-C method-list and AArch64 instruction programs. A green build confirms those test fixtures only; it does not establish compatibility with arbitrary iOS apps.
+Unit tests include synthetic Mach-O, dyld dependency/bind, Objective-C method-list/IMP bridge and AArch64 integer, FP, NEON and cross-image branch programs. A green build confirms those test fixtures only; it does not establish compatibility with arbitrary iOS apps.
 
 ## Next milestones
 
-1. NEON/SIMD register file, vector loads/stores and common vector operations.
-2. Broader AArch64 integer/FP ISA coverage and real app instruction traces.
-3. Darwin/libSystem host-call layer, thread/TLS and dynamic library dependency loading.
-4. Objective-C runtime semantics and Foundation/CoreFoundation surface.
-5. UIKit lifecycle, event dispatch, layout and graphics bridge.
-6. End-to-end launch tests on purpose-built ARM64 iOS sample apps before attempting third-party apps.
+1. Broader NEON/SIMD and FP ISA coverage, vector memory addressing and conditional operations.
+2. Darwin/libSystem host-call layer, thread/TLS and two-phase dependency graph mapping.
+3. Full Objective-C runtime semantics, including object/ivar/ARC/block support.
+4. Foundation/CoreFoundation surface and UIKit lifecycle/event-loop/graphics adapters.
+5. Purpose-built end-to-end iOS sample app launch tests before attempting third-party apps.

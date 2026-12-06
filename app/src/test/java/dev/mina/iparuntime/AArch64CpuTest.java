@@ -222,6 +222,51 @@ public class AArch64CpuTest {
         assertEquals(data.high, stored.high);
     }
 
+    @Test public void executesScalarDoublePrecisionAdd() {
+        byte[] code = words(
+                0x1e622820, // fadd d0, d1, d2
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xb000, 0x1000);
+        memory.put(0xb000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, Double.doubleToRawLongBits(1.5), 0);
+        cpu.setVectorRegister(2, Double.doubleToRawLongBits(2.25), 0);
+        cpu.run(0xb000, 10);
+        assertEquals(3.75, Double.longBitsToDouble(cpu.vectorLow(0)), 0.0000001);
+    }
+
+    @Test public void executesScalarSinglePrecisionAdd() {
+        byte[] code = words(
+                0x1e222820, // fadd s0, s1, s2
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xc000, 0x1000);
+        memory.put(0xc000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, Float.floatToRawIntBits(1.25f), 0);
+        cpu.setVectorRegister(2, Float.floatToRawIntBits(2.5f), 0);
+        cpu.run(0xc000, 10);
+        assertEquals(3.75f, Float.intBitsToFloat((int) cpu.vectorLow(0)), 0.00001f);
+    }
+
+    @Test public void loadsAndStoresScalarDoubleRegisters() {
+        byte[] code = words(
+                0xfd400020, // ldr d0, [x1]
+                0xfd000420, // str d0, [x1, #8]
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        long bits = Double.doubleToRawLongBits(6.125);
+        memory.write(0x1100, 8, bits);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setRegister(1, 0x1100);
+        cpu.run(0x1000, 10);
+        assertEquals(bits, cpu.vectorLow(0));
+        assertEquals(bits, memory.read(0x1108, 8));
+    }
+
     @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
         TestMemory memory = new TestMemory(0x4000, 0x1000);
         memory.put(0x4000, words(0xffffffff));
