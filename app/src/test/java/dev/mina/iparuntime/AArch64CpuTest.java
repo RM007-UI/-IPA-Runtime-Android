@@ -139,6 +139,55 @@ public class AArch64CpuTest {
         assertEquals(0, cpu.register(3) & 0xf0000000L);
     }
 
+    @Test public void takesConditionalBranchUsingNzcvFlags() {
+        byte[] code = words(
+                0xd2800020, // movz x0, #1
+                0xf100041f, // subs xzr, x0, #1
+                0x54000040, // b.eq +8
+                0xd2800021, // movz x1, #1 (skipped)
+                0xd2800041, // movz x1, #2
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x7000, 0x1000);
+        memory.put(0x7000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x7000, 20);
+        assertEquals(2, cpu.register(1));
+        assertTrue(cpu.zeroFlag());
+        assertTrue(cpu.carryFlag());
+    }
+
+    @Test public void handlesSvcThroughExplicitHostCallBridge() {
+        byte[] code = words(
+                0xd28000e1, // movz x1, #7
+                0xd4002461, // svc #0x123
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x8000, 0x1000);
+        memory.put(0x8000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, (activeCpu, immediate) ->
+                immediate + activeCpu.register(1));
+        cpu.run(0x8000, 10);
+        assertEquals(0x12a, cpu.register(0));
+    }
+
+    @Test public void readsAndWritesNzcvSystemRegister() {
+        byte[] code = words(
+                0xd2800021, // movz x1, #1
+                0xf1000421, // subs x1, x1, #1
+                0xd53b4202, // mrs x2, nzcv
+                0xd51b4202, // msr nzcv, x2
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x9000, 0x1000);
+        memory.put(0x9000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x9000, 10);
+        assertEquals(0x60000000L, cpu.register(2) & 0xf0000000L);
+        assertTrue(cpu.zeroFlag());
+        assertTrue(cpu.carryFlag());
+    }
+
     @Test public void trapsUnsupportedInstructionInsteadOfSkippingIt() {
         TestMemory memory = new TestMemory(0x4000, 0x1000);
         memory.put(0x4000, words(0xffffffff));

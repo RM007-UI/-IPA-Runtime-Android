@@ -43,6 +43,33 @@ public class ObjCRuntimeTest {
         assertEquals(0x100500L, methods.get(0).implementation);
     }
 
+    @Test public void invokesNativeImpThroughAarch64CpuAbi() {
+        DyldRuntime.LoadedImage image = executableImage(
+                new int[] {0xaa0203e0, 0xd65f03c0}); // mov x0, x2; ret
+        AArch64Cpu cpu = AArch64Cpu.forImage(image, null);
+        ObjCRuntime.ObjCMethod method =
+                new ObjCRuntime.ObjCMethod("Echo", "echo:", "@@:@", 0x100000L, false);
+        long value = ObjCRuntime.invokeNativeImp(cpu, method,
+                0x1111L, 0x2222L, new long[] {0x3333L}, 10);
+        assertEquals(0x3333L, value);
+    }
+
+    private static DyldRuntime.LoadedImage executableImage(int[] words) {
+        DyldRuntime.Segment segment = new DyldRuntime.Segment("__TEXT", 0x100000L,
+                0x1000L, 0, 0x1000L, 5, 5);
+        segment.mappedAddress = 0x100000L;
+        segment.bytes = new byte[0x1000];
+        for (int i = 0; i < words.length; i++) {
+            for (int j = 0; j < 4; j++)
+                segment.bytes[i * 4 + j] = (byte) (words[i] >>> (8 * j));
+        }
+        ArrayList<DyldRuntime.Segment> segments = new ArrayList<>();
+        segments.add(segment);
+        return new DyldRuntime.LoadedImage(segments,
+                Collections.<DyldRuntime.Section>emptyList(),
+                Collections.<String>emptyList(), null, 0x100000L, 0, false);
+    }
+
     private static DyldRuntime.LoadedImage memoryImage() {
         DyldRuntime.Segment segment = new DyldRuntime.Segment("__DATA", 0x100000L,
                 0x1000L, 0, 0x1000L, 3, 3);
