@@ -170,8 +170,8 @@ public class MainActivity extends Activity {
 
         report.append("\nنمونه فایل‌های بسته:\n");
         for (String entry : entries) report.append(" • ").append(entry).append("\n");
-        report.append("\nوضعیت: تحلیل ZIP، XML Info.plist و سربرگ Mach-O انجام شد.\n");
-        report.append("محدودیت: این برنامه هنوز فایل اجرایی iOS را اجرا نمی‌کند؛ dyld، Objective-C Runtime و Foundation/UIKit هنوز پیاده‌سازی نشده‌اند.");
+        report.append("\nوضعیت: ZIP، XML/Binary Info.plist، Mach-O، chained-fixups و پیمایش read-only زنجیره‌های pointer بررسی شد.\n");
+        report.append("محدودیت: این برنامه هنوز IPA را اجرا نمی‌کند. pointerها فقط تحلیل می‌شوند و هیچ rebase/bind اعمال نمی‌شود؛ dyld linker، Objective-C Runtime، Foundation و UIKit هنوز پیاده‌سازی نشده‌اند.");
         temp.delete();
         return report.toString();
     }
