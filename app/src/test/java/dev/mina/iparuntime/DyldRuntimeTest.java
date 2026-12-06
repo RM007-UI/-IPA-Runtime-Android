@@ -24,6 +24,34 @@ public class DyldRuntimeTest {
         assertEquals(0x700000000L, image.readPointer(0x100001000L));
     }
 
+    @Test public void appliesGeneric64VmAddressRebase() {
+        DyldRuntime.LoadedImage image = DyldRuntime.load(fixture(0x100000020L, 2), 0x4000L, null);
+        assertEquals(0x100004020L, image.readPointer(0x100005000L));
+    }
+
+    @Test public void appliesArm64eUserlandOffsetRebase() {
+        DyldRuntime.LoadedImage image = DyldRuntime.load(fixture(0x20L, 9), 0x4000L, null);
+        assertEquals(0x100004020L, image.readPointer(0x100005000L));
+    }
+
+    @Test public void rejectsAuthenticatedPointersWithoutPacSigner() {
+        try {
+            DyldRuntime.load(fixture(Long.MIN_VALUE, 9), 0, null);
+            fail("authenticated pointers must not be written without PAC signing");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("PAC-authenticated pointer"));
+        }
+    }
+
+    @Test public void rejectsSharedCachePointerWithoutCacheBase() {
+        try {
+            DyldRuntime.load(fixture(0x20L, 13), 0, null);
+            fail("shared-cache-relative pointers must not be treated as image-relative");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("not supported"));
+        }
+    }
+
     @Test public void rejectsUnresolvedStrongImport() {
         try {
             DyldRuntime.load(fixture(Long.MIN_VALUE), 0, null);
@@ -39,6 +67,10 @@ public class DyldRuntimeTest {
     }
 
     private static byte[] fixture(long pointer) {
+        return fixture(pointer, 6);
+    }
+
+    private static byte[] fixture(long pointer, int pointerFormat) {
         byte[] b = new byte[0x500];
         put32(b, 0, 0xfeedfacfL);
         put32(b, 4, 0x0100000cL);
@@ -78,7 +110,7 @@ public class DyldRuntimeTest {
         // dyld_chained_starts_in_segment
         put32(b, 0x42c, 24);
         put16(b, 0x430, 4096);
-        put16(b, 0x432, 6); // DYLD_CHAINED_PTR_64_OFFSET
+        put16(b, 0x432, pointerFormat); // chained pointer format
         put64(b, 0x434, 0x1000);
         put32(b, 0x43c, 0);
         put16(b, 0x440, 1);
