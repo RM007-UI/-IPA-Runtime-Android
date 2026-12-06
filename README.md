@@ -1,31 +1,34 @@
 # IPA Runtime Android
 
-Independent Android research project for inspecting iOS IPA bundles and developing the foundations of a native compatibility runtime.
+Independent Android research project for inspecting iOS IPA bundles and developing the foundations of an Android-side compatibility runtime.
 
-## Current status — alpha 0.4 (ARM64 load-map preflight)
+## Current status — alpha 0.5 (Mach-O / dyld metadata preflight)
 
-**This is not yet an iOS emulator and does not execute IPA applications.** The APK currently inspects app bundles and validates metadata needed by a future loader.
+**This is not yet an iOS emulator and does not execute IPA applications.** The current APK inspects app bundles, validates selected ARM64 Mach-O metadata, and parses chained-fixup structures. It does not map code into memory or apply fixups.
 
 ### Implemented
 - Android file picker for IPA archives.
 - ZIP bundle scan and primary `Payload/*.app` discovery.
 - XML and binary `Info.plist` parsing for common app metadata.
 - Mach-O thin 32/64-bit and FAT/Universal architecture recognition.
-- Load-command parsing for linked dylibs, RPATH, segments, entry point, symbol table, code-signature and encryption metadata.
-- Platform, minimum iOS version, SDK version, UUID, dyld info and chained-fixup/export-trie metadata.
+- Load-command parsing for dylibs, RPATHs, segments, entry points, symbols, code-signature and encryption metadata.
+- Platform, minimum iOS version, SDK version, UUID and dyld metadata.
+- Chained-fixups data range discovery in thin and FAT ARM64 Mach-O files.
+- Chained-fixups header, starts-in-image, starts-in-segment, page-start and import-table validation.
 - ARM64 Mach-O load-map preflight:
-  - validate 64-bit ARM64 images and load-command bounds
-  - validate segment file ranges and virtual-memory ranges
-  - detect overlapping segments and invalid entry-point placement
+  - validate load-command bounds and ARM64 image headers
+  - validate segment file/virtual ranges and page offsets
+  - detect overlapping virtual segments and invalid entry-point placement
   - report segment read/write/execute permissions
-- GitHub Actions unit tests for Mach-O, FAT byte order, binary plist and load-map validation.
+- GitHub Actions tests for Mach-O, FAT byte order, plist parsing, load-map checks and chained-fixups metadata.
 - GitHub Actions builds and uploads a debug APK.
 
 ### Not implemented yet
-- No segment memory mapping or relocation processing.
-- No chained-fixup application or full dyld-compatible dependency resolver.
+- Chained fixups are inspected but **not applied** to mapped pointers.
+- No dyld-compatible dynamic linker or complete dependency resolver.
+- No Mach-O memory mapper, relocation engine, or executable-code runtime.
 - No Objective-C runtime, Foundation, UIKit, CoreGraphics, or iOS kernel/service compatibility.
-- No application signing, keychain, sandbox, notifications, media, or lifecycle emulation.
+- No app sandbox, keychain, signing, notifications, media, or lifecycle emulation.
 - Modern iOS Instagram and Telegram cannot run in this version.
 
 ## Build and tests
@@ -41,11 +44,11 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Next engineering milestones
 
-1. Parse and apply supported ARM64 Mach-O relocation and chained-fixup types.
-2. Implement actual segment mapping in a constrained native test harness.
-3. Resolve dependent dylibs for a purpose-built sample image.
+1. Implement supported chained-pointer formats and ARM64 fixup decoding with strict bounds tests.
+2. Build a restricted native loader test harness for a purpose-built ARM64 sample.
+3. Resolve dependencies and symbols for a self-contained sample image.
 4. Prototype Objective-C runtime and a minimal Foundation subset.
-5. Add graphics/event-loop compatibility only after native code loading is proven.
-6. Maintain an app compatibility matrix; commercial apps are unsupported until tested end-to-end.
+5. Add graphics/event-loop compatibility only after code loading and runtime calls are proven.
+6. Maintain an app compatibility matrix; commercial apps remain unsupported until tested end-to-end.
 
-ARM64 support does not imply iOS compatibility: Mach-O binaries also depend on Apple ABI, runtime libraries and system services which Android does not provide.
+ARM64 support alone does not imply iOS compatibility: iOS binaries also depend on Apple ABI, runtime libraries and OS services that Android does not provide.
