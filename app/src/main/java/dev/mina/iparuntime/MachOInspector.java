@@ -53,6 +53,10 @@ final class MachOInspector {
         List<String> dylibs = new ArrayList<>();
         List<String> rpaths = new ArrayList<>();
         String platform = null;
+        String minOS = null;
+        String sdkVersion = null;
+        String uuid = null;
+        boolean hasDyldInfo = false;
         List<String> segments = new ArrayList<>();
         String entryPoint = null;
         String symbolTable = null;
@@ -103,14 +107,31 @@ final class MachOInspector {
                 hasCodeSignature = true;
             } else if ((cmd == 0x21L || cmd == 0x2cL) && cmdsize >= 20) { // LC_ENCRYPTION_INFO(_64)
                 encrypted = u32(b, (int)p + 16, little) != 0;
-            } else if (cmd == 0x32L && cmdsize >= 24) {
+            } else if (cmd == 0x32L && cmdsize >= 24) { // LC_BUILD_VERSION
                 platform = platformName(read32(b, (int)p + 8, little));
-            } else if (cmd == 0x25L && cmdsize >= 16) {
+                minOS = decodeVersion(read32(b, (int)p + 12, little));
+                sdkVersion = decodeVersion(read32(b, (int)p + 16, little));
+            } else if (cmd == 0x25L && cmdsize >= 16) { // LC_VERSION_MIN_IPHONEOS
                 platform = "iOS (legacy min-version command)";
+                minOS = decodeVersion(read32(b, (int)p + 8, little));
+                sdkVersion = decodeVersion(read32(b, (int)p + 12, little));
+            } else if (cmd == 0x1bL && cmdsize >= 24) { // LC_UUID
+                StringBuilder id = new StringBuilder();
+                for (int k = 0; k < 16; k++) {
+                    if (k == 4 || k == 6 || k == 8 || k == 10) id.append('-');
+                    id.append(String.format(Locale.ROOT, "%02x", b[(int)p + 8 + k] & 255));
+                }
+                uuid = id.toString();
+            } else if (cmd == 0x22L || cmd == 0x80000022L) { // LC_DYLD_INFO[_ONLY]
+                hasDyldInfo = true;
             }
             p += cmdsize;
         }
         if (platform != null) out.append("\nPlatform: ").append(platform);
+        if (minOS != null) out.append("\nMinimum OS: ").append(minOS);
+        if (sdkVersion != null) out.append("\nSDK version: ").append(sdkVersion);
+        if (uuid != null) out.append("\nMach-O UUID: ").append(uuid);
+        out.append("\nDyld info commands: ").append(hasDyldInfo ? "present" : "not found");
         if (!segments.isEmpty()) {
             out.append("\nSegments (").append(segments.size()).append("):");
             for (String segment : segments) out.append("\n  • ").append(segment);
@@ -210,6 +231,12 @@ final class MachOInspector {
             case 6: return "dylib"; case 8: return "bundle";
             default: return "filetype " + type;
         }
+    }
+    private static String decodeVersion(int packed) {
+        int major = (packed >>> 16) & 0xffff;
+        int minor = (packed >>> 8) & 0xff;
+        int patch = packed & 0xff;
+        return patch == 0 ? major + "." + minor : major + "." + minor + "." + patch;
     }
     private static String platformName(int p) {
         switch (p) {
