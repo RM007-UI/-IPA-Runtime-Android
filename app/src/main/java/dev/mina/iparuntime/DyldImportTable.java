@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.zip.InflaterInputStream;
@@ -34,7 +35,7 @@ final class DyldImportTable {
 
         byte[] pool;
         if (symbolsFormat == 0) {
-            pool = blob;
+            pool = Arrays.copyOfRange(blob, (int)symbolsOffset, blob.length);
         } else if (symbolsFormat == 1) {
             pool = inflatePool(blob, (int)symbolsOffset);
         } else {
