@@ -103,8 +103,10 @@ public class MainActivity extends Activity {
                 if (e.isDirectory()) continue;
                 fileCount++;
                 String name = e.getName();
-                if (name.startsWith("Payload/") && name.endsWith(".app/Info.plist"))
-                    appRoot = name.substring(0, name.length() - "Info.plist".length());
+                if (name.startsWith("Payload/") && name.endsWith(".app/Info.plist")) {
+                    String candidateRoot = name.substring(0, name.length() - "Info.plist".length());
+                    if (appRoot == null || candidateRoot.length() < appRoot.length()) appRoot = candidateRoot;
+                }
                 if (entries.size() < 20) entries.add(name);
 
                 if (name.startsWith("Payload/") && binaries.size() < 50) {
