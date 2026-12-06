@@ -165,6 +165,9 @@ final class AArch64Cpu {
         if (executeLogicalImmediate(instruction)) return true;
         if (executeLogicalShifted(instruction)) return true;
         if (executeConditionalSelect(instruction)) return true;
+        if (executeScalarFpMove(instruction)) return true;
+        if (executeScalarFpArithmetic(instruction)) return true;
+        if (executeScalarFpLoadStore(instruction)) return true;
         if (executeMultiplyAdd(instruction)) return true;
         if (executeDivide(instruction)) return true;
         if (executeVectorInteger(instruction)) return true;
@@ -428,6 +431,87 @@ final class AArch64Cpu {
         return true;
     }
 
+    private boolean executeScalarFpMove(int insn) {
+        int operation = insn & 0xfffffc00;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        if (operation == 0x1e270000) { // FMOV Sd, Wn
+            vectorLow[rd] = readReg(rn, 32, false) & 0xffffffffL;
+            vectorHigh[rd] = 0;
+            return true;
+        }
+        if (operation == 0x1e260000) { // FMOV Wd, Sn
+            writeReg(rd, vectorLow[rn] & 0xffffffffL, 32, false);
+            return true;
+        }
+        if (operation == 0x9e670000) { // FMOV Dd, Xn
+            vectorLow[rd] = readReg(rn, 64, false);
+            vectorHigh[rd] = 0;
+            return true;
+        }
+        if (operation == 0x9e660000) { // FMOV Xd, Dn
+            writeReg(rd, vectorLow[rn], 64, false);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean executeScalarFpArithmetic(int insn) {
+        int operation = insn & 0x5f20fc00;
+        if (operation != 0x1e202800 && operation != 0x1e203800
+                && operation != 0x1e200800 && operation != 0x1e201800)
+            return false;
+        boolean isDouble = ((insn >>> 22) & 1) != 0;
+        int rm = (insn >>> 16) & 31;
+        int rn = (insn >>> 5) & 31;
+        int rd = insn & 31;
+        if (isDouble) {
+            double left = Double.longBitsToDouble(vectorLow[rn]);
+            double right = Double.longBitsToDouble(vectorLow[rm]);
+            double result;
+            if (operation == 0x1e202800) result = left + right;
+            else if (operation == 0x1e203800) result = left - right;
+            else if (operation == 0x1e200800) result = left * right;
+            else result = left / right;
+            vectorLow[rd] = Double.doubleToRawLongBits(result);
+        } else {
+            float left = Float.intBitsToFloat((int) vectorLow[rn]);
+            float right = Float.intBitsToFloat((int) vectorLow[rm]);
+            float result;
+            if (operation == 0x1e202800) result = left + right;
+            else if (operation == 0x1e203800) result = left - right;
+            else if (operation == 0x1e200800) result = left * right;
+            else result = left / right;
+            vectorLow[rd] = Float.floatToRawIntBits(result) & 0xffffffffL;
+        }
+        vectorHigh[rd] = 0;
+        return true;
+    }
+
+    private boolean executeScalarFpLoadStore(int insn) {
+        int operation = insn & 0xffc00000;
+        boolean isSingle;
+        boolean load;
+        if (operation == 0xbd000000) { isSingle = true; load = false; }
+        else if (operation == 0xbd400000) { isSingle = true; load = true; }
+        else if (operation == 0xfd000000) { isSingle = false; load = false; }
+        else if (operation == 0xfd400000) { isSingle = false; load = true; }
+        else return false;
+
+        int width = isSingle ? 4 : 8;
+        int rn = (insn >>> 5) & 31;
+        int vt = insn & 31;
+        long offset = ((insn >>> 10) & 0xfffL) * width;
+        long address = addAddress(readReg(rn, 64, true), offset);
+        if (load) {
+            vectorLow[vt] = memory.read(address, width) & (isSingle ? 0xffffffffL : -1L);
+            vectorHigh[vt] = 0;
+        } else {
+            memory.write(address, width, vectorLow[vt]);
+        }
+        return true;
+    }
+
     private boolean executeMultiplyAdd(int insn) {
         if ((insn & 0x1f000000) != 0x1b000000) return false;
         int width = (insn >>> 31) != 0 ? 64 : 32;
@@ -490,7 +574,7 @@ final class AArch64Cpu {
     }
 
     private boolean executeLoadStoreUnscaled(int insn) {
-        if ((insn & 0x3b200000) != 0x38000000) return false;
+        if ((insn & 0x04000000) != 0 || (insn & 0x3b200000) != 0x38000000) return false;
         int bytes = 1 << ((insn >>> 30) & 3);
         int opc = (insn >>> 22) & 3;
         int mode = (insn >>> 10) & 3;
@@ -506,7 +590,7 @@ final class AArch64Cpu {
     }
 
     private boolean executeLoadStoreRegisterOffset(int insn) {
-        if ((insn & 0x3b200c00) != 0x38200800) return false;
+        if ((insn & 0x04000000) != 0 || (insn & 0x3b200c00) != 0x38200800) return false;
         int bytes = 1 << ((insn >>> 30) & 3);
         int opc = (insn >>> 22) & 3;
         int rm = (insn >>> 16) & 31;
@@ -543,7 +627,7 @@ final class AArch64Cpu {
     }
 
     private boolean executeLoadStoreUnsigned(int insn) {
-        if ((insn & 0x3b000000) != 0x39000000) return false;
+        if ((insn & 0x04000000) != 0 || (insn & 0x3b000000) != 0x39000000) return false;
         int sizeCode = (insn >>> 30) & 3;
         int bytes = 1 << sizeCode;
         int opc = (insn >>> 22) & 3;
