@@ -49,6 +49,26 @@ public class DyldChainedPointerDecoderTest {
         assertEquals(8,d.stride);
     }
 
+    @Test public void decodes32BitCachePointer() {
+        long raw = 0x1234567L | (2L << 30);
+        DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(4,raw);
+        assertTrue(d.supported);
+        assertFalse(d.bind);
+        assertEquals(0x1234567L,d.target);
+        assertEquals(2,d.next);
+        assertEquals(4,d.stride);
+    }
+
+    @Test public void decodes32BitFirmwarePointer() {
+        long raw = 0x2345678L | (17L << 26);
+        DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(5,raw);
+        assertTrue(d.supported);
+        assertFalse(d.bind);
+        assertEquals(0x2345678L,d.target);
+        assertEquals(17,d.next);
+        assertEquals(4,d.stride);
+    }
+
     @Test public void reportsUnsupportedPointerFormatExplicitly() {
         DyldChainedPointerDecoder.Decoded d = DyldChainedPointerDecoder.decode(99,123L);
         assertFalse(d.supported);
