@@ -117,7 +117,10 @@ public class MainActivity extends Activity {
                             byte[] exact = new byte[got];
                             System.arraycopy(head, 0, exact, 0, got);
                             String info = MachOInspector.describe(exact);
-                            if (info != null) binaries.add(name + "\n    " + info);
+                            if (info != null) {
+                                String loadPlan = MachOLoadPlan.inspect(exact, e.getSize());
+                                binaries.add(name + "\n    " + info + loadPlan);
+                            }
                         }
                     } catch (Exception ignored) { }
                 }
