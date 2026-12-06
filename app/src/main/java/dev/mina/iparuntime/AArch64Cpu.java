@@ -37,7 +37,7 @@ final class AArch64Cpu {
         }
     }
 
-    private final Memory memory;
+    final Memory memory;
     private final HostCalls hostCalls;
     private final long[] x = new long[31];
     private long sp;
