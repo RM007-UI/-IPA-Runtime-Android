@@ -57,6 +57,7 @@ final class MachOInspector {
         String sdkVersion = null;
         String uuid = null;
         boolean hasDyldInfo = false;
+        List<String> linkeditData = new ArrayList<>();
         List<String> segments = new ArrayList<>();
         String entryPoint = null;
         String symbolTable = null;
@@ -124,6 +125,18 @@ final class MachOInspector {
                 uuid = id.toString();
             } else if (cmd == 0x22L || cmd == 0x80000022L) { // LC_DYLD_INFO[_ONLY]
                 hasDyldInfo = true;
+            } else if ((cmd == 0x1dL || cmd == 0x26L || cmd == 0x29L
+                    || cmd == 0x80000033L || cmd == 0x80000034L) && cmdsize >= 16) {
+                String label;
+                if (cmd == 0x1dL) label = "code signature";
+                else if (cmd == 0x26L) label = "function starts";
+                else if (cmd == 0x29L) label = "data in code";
+                else if (cmd == 0x80000033L) label = "dyld exports trie";
+                else label = "dyld chained fixups";
+                long dataOffset = u32(b, (int)p + 8, little);
+                long dataSize = u32(b, (int)p + 12, little);
+                linkeditData.add(label + " offset=0x" + Long.toHexString(dataOffset)
+                        + " size=0x" + Long.toHexString(dataSize));
             }
             p += cmdsize;
         }
@@ -132,6 +145,10 @@ final class MachOInspector {
         if (sdkVersion != null) out.append("\nSDK version: ").append(sdkVersion);
         if (uuid != null) out.append("\nMach-O UUID: ").append(uuid);
         out.append("\nDyld info commands: ").append(hasDyldInfo ? "present" : "not found");
+        if (!linkeditData.isEmpty()) {
+            out.append("\nLinkedit data:");
+            for (String item : linkeditData) out.append("\n  • ").append(item);
+        }
         if (!segments.isEmpty()) {
             out.append("\nSegments (").append(segments.size()).append("):");
             for (String segment : segments) out.append("\n  • ").append(segment);
