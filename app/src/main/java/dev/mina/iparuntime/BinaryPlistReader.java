@@ -45,7 +45,8 @@ final class BinaryPlistReader {
     }
 
     static Map<String, Object> read(byte[] bytes) {
-        BinaryPlistReader reader = new BinaryPlistReader(bytes);\n        Object root = reader.object(reader.top, 0);
+        BinaryPlistReader reader = new BinaryPlistReader(bytes);
+        Object root = reader.object(reader.top, 0);
         if (!(root instanceof Map)) throw new IllegalArgumentException("Binary plist root is not a dictionary");
         @SuppressWarnings("unchecked") Map<String, Object> result = (Map<String, Object>) root;
         return result;
