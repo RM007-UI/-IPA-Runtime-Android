@@ -32,6 +32,8 @@ public class MachOInspectorTest {
         assertTrue(report, report.contains("ARM64"));
         assertTrue(report, report.contains("Mach-O 64-bit"));
         assertTrue(report, report.contains("Platform: iOS"));
+        assertTrue(report, report.contains("Minimum OS: 16.2"));
+        assertTrue(report, report.contains("SDK version: 17.1"));
     }
 
     @Test public void parsesDylibDependency() {
