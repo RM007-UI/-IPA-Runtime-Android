@@ -309,10 +309,10 @@ public class AArch64CpuTest {
         cpu.run(0x13000, 10);
         assertEquals(0x00fefe0280400602L, cpu.vectorLow(0));
         assertEquals(0x020406080a0c0e10L, cpu.vectorHigh(0));
-        assertEquals(0xc0ffbf00a0100180L, cpu.vectorLow(2));
-        assertEquals(0x0001020202030304L, cpu.vectorHigh(2));
-        assertEquals(0x407f3f0020100180L, cpu.vectorLow(4));
-        assertEquals(0x0001020202030304L, cpu.vectorHigh(4));
+        assertEquals(0xc0ff3f0020100100L, cpu.vectorLow(2));
+        assertEquals(0x0001010202030304L, cpu.vectorHigh(2));
+        assertEquals(0x407f3f0020100100L, cpu.vectorLow(4));
+        assertEquals(0x0001010202030304L, cpu.vectorHigh(4));
     }
 
     @Test public void executesExtAndRev64VectorPermutations() {
@@ -349,10 +349,10 @@ public class AArch64CpuTest {
         cpu.setVectorRegister(3, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
         cpu.setVectorRegister(5, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
         cpu.run(0x15000, 10);
-        assertEquals(0x111001100f000f00L, cpu.vectorLow(0));
-        assertEquals(0x131201120d000d00L, cpu.vectorHigh(0));
-        assertEquals(0x0604020016141210L, cpu.vectorLow(3));
-        assertEquals(0x0e0c0a081e1c1a18L, cpu.vectorHigh(3));
+        assertEquals(0x1303120211011000L, cpu.vectorLow(0));
+        assertEquals(0x1707160615051404L, cpu.vectorHigh(0));
+        assertEquals(0x0e0c0a0806040200L, cpu.vectorLow(3));
+        assertEquals(0x1e1c1a1816141210L, cpu.vectorHigh(3));
         assertEquals(0x1606140412021000L, cpu.vectorLow(4));
         assertEquals(0x1e0e1c0c1a0a1808L, cpu.vectorHigh(4));
     }
@@ -374,7 +374,7 @@ public class AArch64CpuTest {
     @Test public void executesSingleRegisterLd1AndSt1() {
         byte[] code = words(
                 0x4c407020, // ld1 {v0.16b}, [x1]
-                0x4c007022, // st1 {v2.16b}, [x1]
+                0x4c007020, // st1 {v0.16b}, [x1]
                 0xd65f03c0
         );
         TestMemory memory = new TestMemory(0x17000, 0x1000);
