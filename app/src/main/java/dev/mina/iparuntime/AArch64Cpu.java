@@ -786,10 +786,11 @@ final class AArch64Cpu {
         boolean add = operation == 0x0e208400;
         boolean sub = operation == 0x2e208400;
         boolean mul = operation == 0x0e209c00;
+        boolean cmeq = operation == 0x2e208c00;
         boolean and = operation == 0x0e201c00;
         boolean orr = operation == 0x0ea01c00;
         boolean eor = operation == 0x2e201c00;
-        if (!add && !sub && !mul && !and && !orr && !eor) return false;
+        if (!add && !sub && !mul && !cmeq && !and && !orr && !eor) return false;
 
         boolean q = ((insn >>> 30) & 1) != 0;
         int width = q ? 128 : 64;
@@ -797,6 +798,7 @@ final class AArch64Cpu {
         int laneBits = 8 << sizeCode;
         if (laneBits > width) throw fault("SIMD lane width exceeds vector width");
         if (mul && laneBits == 64) throw fault("MUL vector does not define 64-bit lanes");
+        if (cmeq && laneBits == 64 && !q) throw fault("CMEQ 64-bit scalar arrangement is not a vector arrangement");
         int laneCount = width / laneBits;
         int rn = (insn >>> 5) & 31;
         int rm = (insn >>> 16) & 31;
@@ -821,7 +823,8 @@ final class AArch64Cpu {
                 long value;
                 if (add) value = left + right;
                 else if (sub) value = left - right;
-                else value = left * right;
+                else if (mul) value = left * right;
+                else value = left == right ? (laneBits == 64 ? -1L : (1L << laneBits) - 1L) : 0L;
                 if (laneBits < 64) value &= (1L << laneBits) - 1L;
                 if (lane * laneBits < 64) {
                     int shift = (lane * laneBits) & 63;
