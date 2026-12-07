@@ -26,6 +26,29 @@ public class AArch64CpuTest {
         assertEquals(7, result.instructions);
     }
 
+    @Test public void loadsIntegerAndVectorConstantsWithPcRelativeLiteralInstructions() {
+        byte[] code = words(
+                0x18000080, // ldr w0, 0x1010
+                0x580000a1, // ldr x1, 0x1018
+                0x9c0000c2, // ldr q2, 0x1020
+                0xd65f03c0  // ret
+        );
+        TestMemory memory = new TestMemory(0x1000, 0x1000);
+        memory.put(0x1000, code);
+        memory.write(0x1010, 4, 0x89abcdefL);
+        memory.write(0x1018, 8, 0x123456789abcdef0L);
+        memory.write128(0x1020, new AArch64Cpu.Vector128(
+                0x0123456789abcdefL, 0xfedcba9876543210L));
+
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.run(0x1000, 10);
+
+        assertEquals(0x89abcdefL, cpu.register(0));
+        assertEquals(0x123456789abcdef0L, cpu.register(1));
+        assertEquals(0x0123456789abcdefL, cpu.vectorLow(2));
+        assertEquals(0xfedcba9876543210L, cpu.vectorHigh(2));
+    }
+
     @Test public void executesConditionalLoopAndUpdatesFlags() {
         byte[] code = words(
                 0xd2800060, // movz x0, #3
