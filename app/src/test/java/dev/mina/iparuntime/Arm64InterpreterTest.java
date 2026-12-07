@@ -49,6 +49,19 @@ public class Arm64InterpreterTest {
         assertEquals(5,cpu.register(1));
     }
 
+    @Test public void loadsAndStoresUnsignedImmediate64BitValues() {
+        Ram m=new Ram();
+        m.put(0,0xF9000020); // STR X0, [X1]
+        m.put(4,0xF9400022); // LDR X2, [X1]
+        m.put(8,0xD65F03C0); // RET
+        Arm64Interpreter cpu=new Arm64Interpreter(m,0,null);
+        cpu.setRegister(0,0x123456789ABCDEFL);
+        cpu.setRegister(1,512);
+        cpu.run(10);
+        assertEquals(0x123456789ABCDEFL,m.read64(512));
+        assertEquals(0x123456789ABCDEFL,cpu.register(2));
+    }
+
     @Test public void enforcesInstructionBudget() {
         Ram m=new Ram();
         m.put(0,0x14000000); // B . (self-loop)
