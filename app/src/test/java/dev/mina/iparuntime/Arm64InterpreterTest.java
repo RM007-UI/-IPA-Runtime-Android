@@ -6,8 +6,12 @@ import static org.junit.Assert.*;
 public class Arm64InterpreterTest {
     private static final class Ram implements Arm64Interpreter.Memory {
         final byte[] b = new byte[4096];
+        public int read8(long a) { return (int) read(a, 1); }
+        public int read16(long a) { return (int) read(a, 2); }
         public int read32(long a) { return (int) read(a, 4); }
         public long read64(long a) { return read(a, 8); }
+        public void write8(long a, int v) { write(a, v & 255L, 1); }
+        public void write16(long a, int v) { write(a, v & 65535L, 2); }
         public void write32(long a, int v) { write(a, v & 0xffffffffL, 4); }
         public void write64(long a, long v) { write(a, v, 8); }
         void put(int p, int v) { write(p, v & 0xffffffffL, 4); }
