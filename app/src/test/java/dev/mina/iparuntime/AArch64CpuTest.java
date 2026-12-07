@@ -256,6 +256,21 @@ public class AArch64CpuTest {
         assertEquals(0x262422201e1c1a18L, cpu.vectorHigh(0));
     }
 
+    @Test public void comparesSixteenByteVectorLanesForEquality() {
+        byte[] code = words(
+                0x6e228c20, // cmeq v0.16b, v1.16b, v2.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xf000, 0x1000);
+        memory.put(0xf000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
+        cpu.setVectorRegister(2, 0x000d000b00090007L, 0x000f000d000b0009L);
+        cpu.run(0xf000, 10);
+        assertEquals(0x00ff00ff00ff00ffL, cpu.vectorLow(0));
+        assertEquals(0x00ff00ff00ff00ffL, cpu.vectorHigh(0));
+    }
+
     @Test public void loadsAndStoresQRegister() {
         byte[] code = words(
                 0x3dc00001, // ldr q1, [x0]
