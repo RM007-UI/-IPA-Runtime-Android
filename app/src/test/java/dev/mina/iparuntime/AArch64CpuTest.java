@@ -271,6 +271,125 @@ public class AArch64CpuTest {
         assertEquals(0x00ff00ff00ff00ffL, cpu.vectorHigh(0));
     }
 
+    @Test public void executesVectorUnaryNegNotAndAbs() {
+        byte[] code = words(
+                0x6e20b820, // neg v0.16b, v1.16b
+                0x6e205842, // not v2.16b, v2.16b
+                0x4e20b864, // abs v4.16b, v3.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x12000, 0x1000);
+        memory.put(0x12000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
+        cpu.setVectorRegister(2, 0x00000000000000ffL, 0x0000000000000001L);
+        cpu.setVectorRegister(3, 0x807f01ff02030405L, 0x0102030405060708L);
+        cpu.run(0x12000, 10);
+        assertEquals(0xf8f9fafbfcfdfeffL, cpu.vectorLow(0));
+        assertEquals(0xf0f1f2f3f4f5f6f7L, cpu.vectorHigh(0));
+        assertEquals(0xffffffffffffff00L, cpu.vectorLow(2));
+        assertEquals(0xfffffffffffffffeL, cpu.vectorHigh(2));
+        assertEquals(0x807f010102030405L, cpu.vectorLow(4));
+        assertEquals(0x0102030405060708L, cpu.vectorHigh(4));
+    }
+
+    @Test public void executesVectorImmediateShifts() {
+        byte[] code = words(
+                0x4f095420, // shl v0.16b, v1.16b, #1
+                0x4f0f0442, // sshr v2.16b, v2.16b, #1
+                0x6f0f0464, // ushr v4.16b, v3.16b, #1
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x13000, 0x1000);
+        memory.put(0x13000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x80ff7f0140200301L, 0x0102030405060708L);
+        cpu.setVectorRegister(2, 0x80ff7f0140200301L, 0x0102030405060708L);
+        cpu.setVectorRegister(3, 0x80ff7f0140200301L, 0x0102030405060708L);
+        cpu.run(0x13000, 10);
+        assertEquals(0x00fefe0280400602L, cpu.vectorLow(0));
+        assertEquals(0x020406080a0c0e10L, cpu.vectorHigh(0));
+        assertEquals(0xc0ffbf00a0100180L, cpu.vectorLow(2));
+        assertEquals(0x0001020202030304L, cpu.vectorHigh(2));
+        assertEquals(0x407f3f0020100180L, cpu.vectorLow(4));
+        assertEquals(0x0001020202030304L, cpu.vectorHigh(4));
+    }
+
+    @Test public void executesExtAndRev64VectorPermutations() {
+        byte[] code = words(
+                0x6e022020, // ext v0.16b, v1.16b, v2.16b, #4
+                0x4e200863, // rev64 v3.16b, v3.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x14000, 0x1000);
+        memory.put(0x14000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
+        cpu.setVectorRegister(2, 0x1716151413121110L, 0x1f1e1d1c1b1a1918L);
+        cpu.setVectorRegister(3, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
+        cpu.run(0x14000, 10);
+        assertEquals(0x0b0a090807060504L, cpu.vectorLow(0));
+        assertEquals(0x131211100f0e0d0cL, cpu.vectorHigh(0));
+        assertEquals(0x0001020304050607L, cpu.vectorLow(3));
+        assertEquals(0x08090a0b0c0d0e0fL, cpu.vectorHigh(3));
+    }
+
+    @Test public void executesZip1Uzp1AndTrn1() {
+        byte[] code = words(
+                0x4e023820, // zip1 v0.16b, v1.16b, v2.16b
+                0x4e021863, // uzp1 v3.16b, v3.16b, v2.16b
+                0x4e0228a4, // trn1 v4.16b, v5.16b, v2.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x15000, 0x1000);
+        memory.put(0x15000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
+        cpu.setVectorRegister(2, 0x1716151413121110L, 0x1f1e1d1c1b1a1918L);
+        cpu.setVectorRegister(3, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
+        cpu.setVectorRegister(5, 0x0706050403020100L, 0x0f0e0d0c0b0a0908L);
+        cpu.run(0x15000, 10);
+        assertEquals(0x111001100f000f00L, cpu.vectorLow(0));
+        assertEquals(0x131201120d000d00L, cpu.vectorHigh(0));
+        assertEquals(0x0604020016141210L, cpu.vectorLow(3));
+        assertEquals(0x0e0c0a081e1c1a18L, cpu.vectorHigh(3));
+        assertEquals(0x1606140412021000L, cpu.vectorLow(4));
+        assertEquals(0x1e0e1c0c1a0a1808L, cpu.vectorHigh(4));
+    }
+
+    @Test public void duplicatesGeneralRegisterIntoAllVectorLanes() {
+        byte[] code = words(
+                0x4e010c20, // dup v0.16b, w1
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x16000, 0x1000);
+        memory.put(0x16000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setRegister(1, 0x1234abcd);
+        cpu.run(0x16000, 10);
+        assertEquals(0xcdcdcdcdcdcdcdcDL, cpu.vectorLow(0));
+        assertEquals(0xcdcdcdcdcdcdcdcDL, cpu.vectorHigh(0));
+    }
+
+    @Test public void executesSingleRegisterLd1AndSt1() {
+        byte[] code = words(
+                0x4c407020, // ld1 {v0.16b}, [x1]
+                0x4c007022, // st1 {v2.16b}, [x1]
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0x17000, 0x1000);
+        memory.put(0x17000, code);
+        memory.write128(0x17100, new AArch64Cpu.Vector128(
+                0x0123456789abcdefL, 0xfedcba9876543210L));
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setRegister(1, 0x17100);
+        cpu.run(0x17000, 10);
+        assertEquals(0x0123456789abcdefL, cpu.vectorLow(0));
+        assertEquals(0xfedcba9876543210L, cpu.vectorHigh(0));
+        assertEquals(0x0123456789abcdefL, memory.read(0x17100, 8));
+        assertEquals(0xfedcba9876543210L, memory.read(0x17108, 8));
+    }
+
     @Test public void loadsAndStoresQRegister() {
         byte[] code = words(
                 0x3dc00001, // ldr q1, [x0]

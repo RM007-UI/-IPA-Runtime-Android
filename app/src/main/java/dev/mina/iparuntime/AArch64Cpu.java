@@ -762,6 +762,23 @@ final class AArch64Cpu {
     }
 
     private boolean executeVectorLoadStore(int insn) {
+        // Single-register LD1/ST1 without post-index writeback.
+        if ((insn & 0xbf20fc00) == 0x0c007000 && ((insn >>> 16) & 31) == 0) {
+            boolean load = (insn & (1 << 22)) != 0;
+            boolean q = (insn & (1 << 30)) != 0;
+            int rn = (insn >>> 5) & 31;
+            int vt = insn & 31;
+            long address = readReg(rn, 64, true);
+            if (load) {
+                vectorLow[vt] = memory.read(address, 8);
+                vectorHigh[vt] = q ? memory.read(addAddress(address, 8), 8) : 0;
+            } else {
+                memory.write(address, 8, vectorLow[vt]);
+                if (q) memory.write(addAddress(address, 8), 8, vectorHigh[vt]);
+            }
+            return true;
+        }
+
         int operation = insn & 0xffc00000;
         boolean load;
         if (operation == 0x3dc00000) load = true;       // LDR Q
@@ -790,33 +807,118 @@ final class AArch64Cpu {
         boolean and = operation == 0x0e201c00;
         boolean orr = operation == 0x0ea01c00;
         boolean eor = operation == 0x2e201c00;
-        if (!add && !sub && !mul && !cmeq && !and && !orr && !eor) return false;
+        boolean neg = operation == 0x2e20b800;
+        boolean not = operation == 0x2e205800;
+        boolean abs = operation == 0x0e20b800;
+        boolean shl = operation == 0x0f005400;
+        boolean sshr = operation == 0x0f000400;
+        boolean ushr = operation == 0x2f000400;
+        boolean ext = operation == 0x2e002000;
+        boolean rev64 = operation == 0x0e200800;
+        boolean zip1 = operation == 0x0e003800;
+        boolean uzp1 = operation == 0x0e001800;
+        boolean trn1 = operation == 0x0e002800;
+        boolean dupGpr = operation == 0x0e000c00;
+        if (!add && !sub && !mul && !cmeq && !and && !orr && !eor
+                && !neg && !not && !abs && !shl && !sshr && !ushr
+                && !ext && !rev64 && !zip1 && !uzp1 && !trn1 && !dupGpr) return false;
 
         boolean q = ((insn >>> 30) & 1) != 0;
         int width = q ? 128 : 64;
+        int vectorBytes = width / 8;
         int sizeCode = (insn >>> 22) & 3;
         int laneBits = 8 << sizeCode;
+        int shiftAmount = 0;
+
+        if (shl || sshr || ushr) {
+            int imm7 = (insn >>> 16) & 0x7f;
+            int topBit = 31 - Integer.numberOfLeadingZeros(imm7);
+            if (topBit < 3 || topBit > 6) throw fault("invalid AdvSIMD shift immediate");
+            laneBits = 1 << topBit;
+            shiftAmount = shl ? imm7 - laneBits : 2 * laneBits - imm7;
+            if (shiftAmount < 0 || shiftAmount > laneBits)
+                throw fault("AdvSIMD shift amount is outside lane width");
+        }
         if (laneBits > width) throw fault("SIMD lane width exceeds vector width");
         if (mul && laneBits == 64) throw fault("MUL vector does not define 64-bit lanes");
-        if (cmeq && laneBits == 64 && !q) throw fault("CMEQ 64-bit scalar arrangement is not a vector arrangement");
-        int laneCount = width / laneBits;
+        if (cmeq && laneBits == 64 && !q)
+            throw fault("CMEQ 64-bit scalar arrangement is not a vector arrangement");
+
         int rn = (insn >>> 5) & 31;
         int rm = (insn >>> 16) & 31;
         int rd = insn & 31;
         long outLow = 0, outHigh = 0;
 
-        if (and || orr || eor) {
-            long low = and ? vectorLow[rn] & vectorLow[rm]
-                    : orr ? vectorLow[rn] | vectorLow[rm]
-                    : vectorLow[rn] ^ vectorLow[rm];
+        if (and || orr || eor || not) {
+            long leftLow = vectorLow[rn];
+            long low = not ? ~leftLow : and ? leftLow & vectorLow[rm]
+                    : orr ? leftLow | vectorLow[rm] : leftLow ^ vectorLow[rm];
             outLow = low;
             if (q) {
-                long high = and ? vectorHigh[rn] & vectorHigh[rm]
-                        : orr ? vectorHigh[rn] | vectorHigh[rm]
-                        : vectorHigh[rn] ^ vectorHigh[rm];
-                outHigh = high;
+                long leftHigh = vectorHigh[rn];
+                outHigh = not ? ~leftHigh : and ? leftHigh & vectorHigh[rm]
+                        : orr ? leftHigh | vectorHigh[rm] : leftHigh ^ vectorHigh[rm];
+            }
+        } else if (dupGpr) {
+            long scalar = readReg(rn, laneBits == 64 ? 64 : 32, false);
+            int laneCount = width / laneBits;
+            for (int lane = 0; lane < laneCount; lane++) {
+                long[] pair = writeLane(outLow, outHigh, lane, laneBits, scalar);
+                outLow = pair[0];
+                outHigh = pair[1];
+            }
+        } else if (ext) {
+            int byteOffset = (insn >>> 11) & 15;
+            if (byteOffset >= vectorBytes) throw fault("EXT byte offset exceeds vector width");
+            for (int i = 0; i < vectorBytes; i++) {
+                int source = byteOffset + i;
+                int value = source < vectorBytes
+                        ? readVectorByte(rn, source) : readVectorByte(rm, source - vectorBytes);
+                long[] pair = writeLane(outLow, outHigh, i, 8, value);
+                outLow = pair[0];
+                outHigh = pair[1];
+            }
+        } else if (rev64) {
+            int laneCount = width / laneBits;
+            int lanesPerChunk = 64 / laneBits;
+            if (lanesPerChunk < 1) throw fault("REV64 lane width exceeds 64 bits");
+            for (int lane = 0; lane < laneCount; lane++) {
+                int first = (lane / lanesPerChunk) * lanesPerChunk;
+                int sourceLane = first + (lanesPerChunk - 1 - (lane - first));
+                long[] pair = writeLane(outLow, outHigh, lane, laneBits,
+                        readLane(rn, sourceLane, laneBits));
+                outLow = pair[0];
+                outHigh = pair[1];
+            }
+        } else if (zip1 || uzp1 || trn1) {
+            int laneCount = width / laneBits;
+            if (laneCount < 2 || (laneCount & 1) != 0)
+                throw fault("vector permutation requires at least two lanes");
+            int half = laneCount / 2;
+            if (zip1) {
+                for (int i = 0; i < half; i++) {
+                    long[] a = writeLane(outLow, outHigh, 2 * i, laneBits, readLane(rn, i, laneBits));
+                    outLow = a[0]; outHigh = a[1];
+                    long[] b = writeLane(outLow, outHigh, 2 * i + 1, laneBits, readLane(rm, i, laneBits));
+                    outLow = b[0]; outHigh = b[1];
+                }
+            } else if (uzp1) {
+                for (int i = 0; i < half; i++) {
+                    long[] a = writeLane(outLow, outHigh, i, laneBits, readLane(rn, 2 * i, laneBits));
+                    outLow = a[0]; outHigh = a[1];
+                    long[] b = writeLane(outLow, outHigh, half + i, laneBits, readLane(rm, 2 * i, laneBits));
+                    outLow = b[0]; outHigh = b[1];
+                }
+            } else {
+                for (int i = 0; i < half; i++) {
+                    long[] a = writeLane(outLow, outHigh, 2 * i, laneBits, readLane(rn, 2 * i, laneBits));
+                    outLow = a[0]; outHigh = a[1];
+                    long[] b = writeLane(outLow, outHigh, 2 * i + 1, laneBits, readLane(rm, 2 * i, laneBits));
+                    outLow = b[0]; outHigh = b[1];
+                }
             }
         } else {
+            int laneCount = width / laneBits;
             for (int lane = 0; lane < laneCount; lane++) {
                 long left = readLane(rn, lane, laneBits);
                 long right = readLane(rm, lane, laneBits);
@@ -824,20 +926,46 @@ final class AArch64Cpu {
                 if (add) value = left + right;
                 else if (sub) value = left - right;
                 else if (mul) value = left * right;
-                else value = left == right ? (laneBits == 64 ? -1L : (1L << laneBits) - 1L) : 0L;
-                if (laneBits < 64) value &= (1L << laneBits) - 1L;
-                if (lane * laneBits < 64) {
-                    int shift = (lane * laneBits) & 63;
-                    outLow |= value << shift;
-                } else {
-                    int shift = (lane * laneBits) & 63;
-                    outHigh |= value << shift;
-                }
+                else if (cmeq) value = left == right ? laneMask(laneBits) : 0;
+                else if (neg) value = -left;
+                else if (abs) {
+                    long signed = signExtend(left, laneBits);
+                    value = signed < 0 ? -signed : signed;
+                } else if (shl) value = shiftAmount == laneBits ? 0 : left << shiftAmount;
+                else if (sshr) {
+                    long signed = signExtend(left, laneBits);
+                    value = shiftAmount == laneBits ? (signed < 0 ? laneMask(laneBits) : 0)
+                            : signed >> shiftAmount;
+                } else if (ushr) value = shiftAmount == laneBits ? 0 : left >>> shiftAmount;
+                else throw fault("unsupported AdvSIMD operation");
+                if (laneBits < 64) value &= laneMask(laneBits);
+                long[] pair = writeLane(outLow, outHigh, lane, laneBits, value);
+                outLow = pair[0];
+                outHigh = pair[1];
             }
         }
+
         vectorLow[rd] = outLow;
         vectorHigh[rd] = q ? outHigh : 0;
         return true;
+    }
+
+    private long laneMask(int laneBits) {
+        return laneBits == 64 ? -1L : (1L << laneBits) - 1L;
+    }
+
+    private long[] writeLane(long low, long high, int lane, int laneBits, long value) {
+        int bitOffset = lane * laneBits;
+        int shift = bitOffset & 63;
+        if (laneBits < 64) value &= laneMask(laneBits);
+        if (bitOffset < 64) low |= value << shift;
+        else high |= value << shift;
+        return new long[] {low, high};
+    }
+
+    private int readVectorByte(int register, int index) {
+        long source = index < 8 ? vectorLow[register] : vectorHigh[register];
+        return (int) ((source >>> ((index & 7) * 8)) & 0xff);
     }
 
     private long readLane(int register, int lane, int laneBits) {
@@ -845,7 +973,7 @@ final class AArch64Cpu {
         long source = bitOffset < 64 ? vectorLow[register] : vectorHigh[register];
         int shift = bitOffset & 63;
         long value = source >>> shift;
-        return laneBits == 64 ? value : value & ((1L << laneBits) - 1L);
+        return laneBits == 64 ? value : value & laneMask(laneBits);
     }
 
     private boolean executeSvc(int insn) {

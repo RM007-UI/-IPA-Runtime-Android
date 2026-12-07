@@ -74,3 +74,8 @@ Unit tests include synthetic Mach-O, dyld dependency/bind, Objective-C method-li
 3. Expand Darwin/libSystem syscalls with a sandboxed VFS, thread/TLS and process lifecycle.\n4. Full Objective-C runtime semantics, including object/ivar/ARC/block support.
 4. Foundation/CoreFoundation surface and UIKit lifecycle/event-loop/graphics adapters.
 5. Purpose-built end-to-end iOS sample app launch tests before attempting third-party apps.
+
+
+## Additional AArch64 Advanced SIMD coverage
+
+The interpreter now includes tested NEON operations for vector ADD/SUB/MUL/CMEQ, bitwise AND/ORR/EOR/NOT, NEG/ABS, immediate SHL/SSHR/USHR, EXT, REV64, ZIP1/UZP1/TRN1, GPR-to-vector DUP, and single-register LD1/ST1, in addition to scalar FP and Q-register load/store support. This remains a partial A64/NEON implementation; unimplemented encodings trap explicitly.
