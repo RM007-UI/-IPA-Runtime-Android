@@ -265,7 +265,7 @@ public class AArch64CpuTest {
         memory.put(0xf000, code);
         AArch64Cpu cpu = new AArch64Cpu(memory, null);
         cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
-        cpu.setVectorRegister(2, 0x000d000b00090007L, 0x000f000d000b0009L);
+        cpu.setVectorRegister(2, 0x0007000500030001L, 0x000f000d000b0009L);
         cpu.run(0xf000, 10);
         assertEquals(0x00ff00ff00ff00ffL, cpu.vectorLow(0));
         assertEquals(0x00ff00ff00ff00ffL, cpu.vectorHigh(0));
