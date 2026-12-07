@@ -424,7 +424,7 @@ final class DyldRuntime {
             throw new IllegalArgumentException("binary range is outside buffer");
     }
 
-    static final class LoadedImage {
+    static final class LoadedImage implements Arm64Interpreter.Memory {
         final List<Segment> segments;
         final List<Section> sections;
         final List<String> dependencies;
@@ -454,6 +454,53 @@ final class DyldRuntime {
         }
 
         long imageBase() { return preferredBase + slide; }
+
+        Arm64Interpreter newInterpreter(Arm64Interpreter.HostCall hostCall) {
+            if (entryPoint == 0) throw new IllegalStateException("Mach-O image has no usable LC_MAIN entry point");
+            return new Arm64Interpreter(this, entryPoint, hostCall);
+        }
+
+        @Override public int fetch32(long address) {
+            Segment segment = findSegment(address, 4, 4);
+            return u32(segment.bytes, (int)(address - segment.mappedAddress), true) == 0
+                    ? 0 : (int)u32(segment.bytes, (int)(address - segment.mappedAddress), true);
+        }
+        @Override public int read8(long address) {
+            Segment segment = findSegment(address, 1, 1);
+            return segment.bytes[(int)(address - segment.mappedAddress)] & 255;
+        }
+        @Override public int read16(long address) {
+            Segment segment = findSegment(address, 2, 1);
+            int p = (int)(address - segment.mappedAddress);
+            return (segment.bytes[p] & 255) | ((segment.bytes[p + 1] & 255) << 8);
+        }
+        @Override public int read32(long address) {
+            Segment segment = findSegment(address, 4, 1);
+            return (int)u32(segment.bytes, (int)(address - segment.mappedAddress), true);
+        }
+        @Override public long read64(long address) {
+            Segment segment = findSegment(address, 8, 1);
+            return u64(segment.bytes, (int)(address - segment.mappedAddress), true);
+        }
+        @Override public void write8(long address, int value) {
+            Segment segment = findSegment(address, 1, 2);
+            segment.bytes[(int)(address - segment.mappedAddress)] = (byte)value;
+        }
+        @Override public void write16(long address, int value) {
+            Segment segment = findSegment(address, 2, 2);
+            int p = (int)(address - segment.mappedAddress);
+            segment.bytes[p] = (byte)value; segment.bytes[p + 1] = (byte)(value >>> 8);
+        }
+        @Override public void write32(long address, int value) {
+            Segment segment = findSegment(address, 4, 2);
+            int p = (int)(address - segment.mappedAddress);
+            for (int i=0;i<4;i++) segment.bytes[p+i]=(byte)(value >>> (i*8));
+        }
+        @Override public void write64(long address, long value) {
+            Segment segment = findSegment(address, 8, 2);
+            int p = (int)(address - segment.mappedAddress);
+            for (int i=0;i<8;i++) segment.bytes[p+i]=(byte)(value >>> (i*8));
+        }
         long entryPoint() { return entryPoint; }
         boolean fixupsApplied() { return fixupsApplied; }
         long bindCount() { return bindCount; }
@@ -510,11 +557,19 @@ final class DyldRuntime {
         }
 
         private Segment findSegment(long address, int width) {
+            return findSegment(address, width, 0);
+        }
+
+        private Segment findSegment(long address, int width, int requiredProtection) {
             for (Segment s : segments) {
                 if (s.bytes == null) continue;
                 long offset = address - s.mappedAddress;
-                if (offset >= 0 && offset <= s.bytes.length && width <= s.bytes.length - offset)
+                if (offset >= 0 && offset <= s.bytes.length && width <= s.bytes.length - offset) {
+                    if ((s.initProt & requiredProtection) != requiredProtection)
+                        throw new SecurityException("memory protection violation at 0x"
+                                + Long.toHexString(address) + " in " + s.name);
                     return s;
+                }
             }
             throw new IllegalArgumentException("address 0x" + Long.toHexString(address) + " is not mapped");
         }
