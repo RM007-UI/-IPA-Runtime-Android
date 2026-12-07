@@ -226,6 +226,36 @@ public class AArch64CpuTest {
         assertEquals(0x11100f0e0d0c0b0aL, cpu.vectorHigh(0));
     }
 
+    @Test public void subtractsSixteenByteVectorLanes() {
+        byte[] code = words(
+                0x6e228420, // sub v0.16b, v1.16b, v2.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xd000, 0x1000);
+        memory.put(0xd000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
+        cpu.setVectorRegister(2, 0x0101010101010101L, 0x0101010101010101L);
+        cpu.run(0xd000, 10);
+        assertEquals(0x0706050403020100L, cpu.vectorLow(0));
+        assertEquals(0x0f0e0d0c0b0a0908L, cpu.vectorHigh(0));
+    }
+
+    @Test public void multipliesSixteenByteVectorLanesModuloLaneWidth() {
+        byte[] code = words(
+                0x4e229c20, // mul v0.16b, v1.16b, v2.16b
+                0xd65f03c0
+        );
+        TestMemory memory = new TestMemory(0xe000, 0x1000);
+        memory.put(0xe000, code);
+        AArch64Cpu cpu = new AArch64Cpu(memory, null);
+        cpu.setVectorRegister(1, 0x0807060504030201L, 0x100f0e0d0c0b0a09L);
+        cpu.setVectorRegister(2, 0x0202020202020202L, 0x0202020202020202L);
+        cpu.run(0xe000, 10);
+        assertEquals(0x100e0c0a08060402L, cpu.vectorLow(0));
+        assertEquals(0x262422201e1c1a18L, cpu.vectorHigh(0));
+    }
+
     @Test public void loadsAndStoresQRegister() {
         byte[] code = words(
                 0x3dc00001, // ldr q1, [x0]
