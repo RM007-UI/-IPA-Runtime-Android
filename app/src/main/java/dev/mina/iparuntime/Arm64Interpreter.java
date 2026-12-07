@@ -11,10 +11,15 @@ final class Arm64Interpreter {
     static final long DEFAULT_STEP_LIMIT = 1_000_000L;
 
     interface Memory {
+        int read8(long address);
+        int read16(long address);
         int read32(long address);
         long read64(long address);
+        void write8(long address, int value);
+        void write16(long address, int value);
         void write32(long address, int value);
         void write64(long address, long value);
+        default int fetch32(long address) { return read32(address); }
     }
 
     interface HostCall {
@@ -63,7 +68,7 @@ final class Arm64Interpreter {
             throw new IllegalArgumentException("step limit must be between 1 and 100000000");
         long startSteps = steps;
         while (steps - startSteps < stepLimit) {
-            int instruction = memory.read32(pc);
+            int instruction = memory.fetch32(pc);
             long current = pc;
             pc += 4;
             steps++;
@@ -181,10 +186,11 @@ final class Arm64Interpreter {
                 else memory.write32(address, (int) readReg(rt, false));
             } else if (size == 2 || size == 1) {
                 if (load) {
-                    int value = size == 1 ? memory.read32(address) & 0xFF : memory.read32(address) & 0xFFFF;
+                    int value = size == 1 ? memory.read8(address) : memory.read16(address);
                     writeReg(rt, value);
                 } else {
-                    memory.write32(address, (int) readReg(rt, false) & (size == 1 ? 0xFF : 0xFFFF));
+                    if (size == 1) memory.write8(address, (int) readReg(rt, false));
+                    else memory.write16(address, (int) readReg(rt, false));
                 }
             }
             return false;
