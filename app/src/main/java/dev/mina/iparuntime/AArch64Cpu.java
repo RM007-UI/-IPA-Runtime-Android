@@ -180,6 +180,7 @@ final class AArch64Cpu {
         if (executeBranchRegister(instruction, instructionAddress)) return !halted;
         if (executeBranchImmediate(instruction, instructionAddress)) return !halted;
         if (executeAdr(instruction, instructionAddress)) return true;
+        if (executeLoadLiteral(instruction, instructionAddress)) return true;
         if (executeMoveWide(instruction)) return true;
         if (executeAddSubImmediate(instruction)) return true;
         if (executeAddSubShifted(instruction)) return true;
@@ -202,6 +203,52 @@ final class AArch64Cpu {
         if (executeSvc(instruction)) return true;
 
         throw fault("unsupported AArch64 opcode 0x" + Integer.toHexString(instruction));
+    }
+
+    private boolean executeLoadLiteral(int insn, long instructionAddress) {
+        if ((insn & 0x3b000000) != 0x18000000) return false;
+        boolean vector = ((insn >>> 26) & 1) != 0;
+        int opc = (insn >>> 30) & 3;
+        int rt = insn & 31;
+        long offset = signExtend((insn >>> 5) & 0x7ffffL, 19) << 2;
+        long address = addAddress(instructionAddress, offset);
+
+        if (vector) {
+            switch (opc) {
+                case 0: // LDR S literal
+                    vectorLow[rt] = memory.read(address, 4) & 0xffffffffL;
+                    vectorHigh[rt] = 0;
+                    return true;
+                case 1: // LDR D literal
+                    vectorLow[rt] = memory.read(address, 8);
+                    vectorHigh[rt] = 0;
+                    return true;
+                case 2: { // LDR Q literal
+                    Vector128 value = memory.read128(address);
+                    vectorLow[rt] = value.low;
+                    vectorHigh[rt] = value.high;
+                    return true;
+                }
+                default:
+                    throw fault("reserved SIMD literal-load encoding");
+            }
+        }
+
+        switch (opc) {
+            case 0: // LDR W literal
+                writeReg(rt, memory.read(address, 4), 32, false);
+                return true;
+            case 1: // LDR X literal
+                writeReg(rt, memory.read(address, 8), 64, false);
+                return true;
+            case 2: // LDRSW literal
+                writeReg(rt, signExtend(memory.read(address, 4), 32), 64, false);
+                return true;
+            case 3: // PRFM literal is a non-faulting performance hint in this model
+                return true;
+            default:
+                throw fault("unsupported literal-load operation");
+        }
     }
 
     private boolean executeMoveWide(int insn) {
