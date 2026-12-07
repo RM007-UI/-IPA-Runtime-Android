@@ -253,7 +253,7 @@ public class AArch64CpuTest {
         cpu.setVectorRegister(2, 0x0202020202020202L, 0x0202020202020202L);
         cpu.run(0xe000, 10);
         assertEquals(0x100e0c0a08060402L, cpu.vectorLow(0));
-        assertEquals(0x262422201e1c1a18L, cpu.vectorHigh(0));
+        assertEquals(0x201e1c1a18161412L, cpu.vectorHigh(0));
     }
 
     @Test public void comparesSixteenByteVectorLanesForEquality() {
