@@ -784,16 +784,19 @@ final class AArch64Cpu {
     private boolean executeVectorInteger(int insn) {
         int operation = insn & 0xbf20fc00;
         boolean add = operation == 0x0e208400;
+        boolean sub = operation == 0x2e208400;
+        boolean mul = operation == 0x0e209c00;
         boolean and = operation == 0x0e201c00;
         boolean orr = operation == 0x0ea01c00;
         boolean eor = operation == 0x2e201c00;
-        if (!add && !and && !orr && !eor) return false;
+        if (!add && !sub && !mul && !and && !orr && !eor) return false;
 
         boolean q = ((insn >>> 30) & 1) != 0;
         int width = q ? 128 : 64;
         int sizeCode = (insn >>> 22) & 3;
         int laneBits = 8 << sizeCode;
         if (laneBits > width) throw fault("SIMD lane width exceeds vector width");
+        if (mul && laneBits == 64) throw fault("MUL vector does not define 64-bit lanes");
         int laneCount = width / laneBits;
         int rn = (insn >>> 5) & 31;
         int rm = (insn >>> 16) & 31;
@@ -815,7 +818,10 @@ final class AArch64Cpu {
             for (int lane = 0; lane < laneCount; lane++) {
                 long left = readLane(rn, lane, laneBits);
                 long right = readLane(rm, lane, laneBits);
-                long value = left + right;
+                long value;
+                if (add) value = left + right;
+                else if (sub) value = left - right;
+                else value = left * right;
                 if (laneBits < 64) value &= (1L << laneBits) - 1L;
                 if (lane * laneBits < 64) {
                     int shift = (lane * laneBits) & 63;
